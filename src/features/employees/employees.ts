@@ -1,6 +1,7 @@
 import Sqlite from "better-sqlite3";
 import { and, asc, count, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
+import { deleteConfirmationCodes } from "../auth/confirmation-codes.js";
 import {
 	endAllSessions,
 	endOtherSessions,
@@ -139,6 +140,7 @@ export function deactivateEmployee(
 			if (employee.deactivatedAt) return { ok: true, employee } as const;
 
 			endAllSessions(tx, id);
+			deleteConfirmationCodes(tx, id);
 			const deactivated = tx
 				.update(employees)
 				.set({ deactivatedAt: new Date() })

@@ -251,7 +251,7 @@ describe("employee list", () => {
 		});
 	});
 
-	// Email підтверджуємо напряму: адреси API для цього ще немає
+	// Email підтверджуємо напряму: поштового сервера в цих тестах немає
 	test("shows confirmed contacts and deactivated employees", async () => {
 		await register(petro);
 		connection.db
@@ -481,7 +481,7 @@ describe("activation", () => {
 		expect((await currentEmployee(newCookie)).status).toBe(200);
 	});
 
-	// Контакти підтверджуємо напряму: адрес API для цього ще немає
+	// Контакти підтверджуємо напряму: телефон через API ще не підтвердити
 	test("keeps contacts confirmed", async () => {
 		await register(petro);
 		connection.db

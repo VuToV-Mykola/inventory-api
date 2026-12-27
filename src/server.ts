@@ -3,6 +3,7 @@ import { pino } from "pino";
 import { createApp } from "./app.js";
 import { loadConfig } from "./shared/config/config.js";
 import { openDatabase } from "./shared/db/database.js";
+import { createEmailSender } from "./shared/email/email-sender.js";
 import { prepareGracefulClose } from "./shared/http/graceful-close.js";
 
 const config = loadConfig(process.env);
@@ -13,6 +14,7 @@ const app = createApp({
 	logger,
 	cookieSecure: config.cookieSecure,
 	trustProxy: config.trustProxy,
+	sendEmail: config.smtp && createEmailSender(config.smtp),
 });
 
 // Express 5 передає сюди й помилку запуску, наприклад зайнятий порт

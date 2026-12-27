@@ -1,4 +1,9 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+	integer,
+	primaryKey,
+	sqliteTable,
+	text,
+} from "drizzle-orm/sqlite-core";
 import { employees } from "../employees/schema.js";
 
 export const sessions = sqliteTable("sessions", {
@@ -9,3 +14,23 @@ export const sessions = sqliteTable("sessions", {
 	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const contactTypes = ["email", "phone"] as const;
+export type ContactType = (typeof contactTypes)[number];
+
+export const confirmationCodes = sqliteTable(
+	"confirmation_codes",
+	{
+		employeeId: integer("employee_id")
+			.notNull()
+			.references(() => employees.id),
+		contact: text({ enum: contactTypes }).notNull(),
+		// Код підтверджує лише те значення, на яке його надіслано
+		contactValue: text("contact_value").notNull(),
+		codeHash: text("code_hash").notNull(),
+		failedAttempts: integer("failed_attempts").notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	// Не більше одного коду на контакт: новий запит замінює попередній
+	(table) => [primaryKey({ columns: [table.employeeId, table.contact] })],
+);

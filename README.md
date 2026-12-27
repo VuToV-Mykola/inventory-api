@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out and change their password, and administrators register them and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their email address, and administrators register them and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -56,6 +56,21 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
+## Contact confirmation
+
+| Endpoint                               | Access    | Success               |
+| -------------------------------------- | --------- | --------------------- |
+| `POST /auth/contacts/:contact/code`    | signed in | 202, code sent        |
+| `POST /auth/contacts/:contact/confirm` | signed in | 200, current employee |
+
+`:contact` is `email` or `phone`; any other value responds 404. Phone codes are not available yet and respond 503.
+
+The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 per hour for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
+
+The second endpoint takes JSON with `code`, a string of 6 digits. A code works once, for 10 minutes, and only for the contact value it was sent to. A new request replaces it, and 5 failed attempts delete it. Every unusable code responds 400 with the same message.
+
+To set up the email service, see [Service setup](docs/service-setup.md).
+
 ## Employees
 
 | Endpoint                         | Access                 | Success                    |
@@ -75,7 +90,7 @@ A role that does not allow the action responds 403.
 
 ## Configuration
 
-All variables are optional. To change them, copy `.env.example` to `.env`.
+All variables are optional, but the SMTP variables only together, see below. To change them, copy `.env.example` to `.env`.
 
 | Variable        | Default               | Meaning                                                        |
 | --------------- | --------------------- | -------------------------------------------------------------- |
@@ -84,6 +99,11 @@ All variables are optional. To change them, copy `.env.example` to `.env`.
 | `LOG_LEVEL`     | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `COOKIE_SECURE` | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
 | `TRUST_PROXY`   | `0`                   | Number of reverse proxies in front of the API                  |
+| `SMTP_HOST`     | none                  | Email server                                                   |
+| `SMTP_PORT`     | none                  | Port of the email server, usually `587` or `465`               |
+| `SMTP_FROM`     | none                  | Sender address                                                 |
+| `SMTP_USER`     | none                  | User name for the email server                                 |
+| `SMTP_PASSWORD` | none                  | Password for the email server                                  |
 
 With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
 
@@ -91,6 +111,8 @@ With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, a
 
 - If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
 - If the value is too high, a client can forge its address and avoid the limits.
+
+Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 
@@ -122,7 +144,7 @@ src/
   app.ts        builds the Express application
   server.ts     starts and stops the server
   features/     one folder per domain
-  shared/       code used by all domains: config, database, HTTP errors
+  shared/       code used by all domains: config, database, email, HTTP errors
 drizzle/        generated migrations
 ```
 

@@ -5,10 +5,12 @@ import {
 	createAuthRouter,
 	createLoginRouter,
 } from "./features/auth/auth.router.js";
+import { createContactsRouter } from "./features/auth/contacts.router.js";
 import { requireSession } from "./features/auth/session-check.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
 import type { Database } from "./shared/db/database.js";
+import type { SendEmail } from "./shared/email/email-sender.js";
 import { createErrorHandler, notFoundHandler } from "./shared/http/errors.js";
 
 // Токен сесії є і в запиті, і у відповіді на вхід
@@ -23,6 +25,8 @@ interface AppDependencies {
 	logger: Logger;
 	cookieSecure?: boolean;
 	trustProxy?: number;
+	// Немає, якщо SMTP не налаштовано
+	sendEmail?: SendEmail | undefined;
 }
 
 export function createApp({
@@ -30,7 +34,12 @@ export function createApp({
 	logger,
 	cookieSecure = true,
 	trustProxy = 0,
+	sendEmail,
 }: AppDependencies) {
+	if (!sendEmail) {
+		logger.warn("SMTP is not configured: email confirmation is not available");
+	}
+
 	const app = express();
 	// Кількість проксі, а не true: інакше клієнт сам обирав би свою адресу
 	app.set("trust proxy", trustProxy);
@@ -42,6 +51,7 @@ export function createApp({
 	// Усе, що підключено нижче, потребує сесії, навіть невідомі адреси
 	app.use(requireSession(db));
 	app.use(createAuthRouter({ db, logger, cookieSecure }));
+	app.use(createContactsRouter({ db, logger, sendEmail }));
 	app.use(createEmployeesRouter(db));
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));
