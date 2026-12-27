@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
 import type { DatabaseConnection } from "../../shared/db/database.js";
 import { startContactServices } from "../../shared/testing/contact-services.js";
-import { emailCode, resetToken } from "../../shared/testing/mail-server.js";
+import { resetToken } from "../../shared/testing/mail-server.js";
 import {
 	administrator,
 	createTestDatabase,
@@ -291,17 +291,13 @@ test("replaces the username at once and keeps the sessions", async () => {
 
 // Код можна запросити лише для непідтвердженого контакту, а посилання лише для
 // підтвердженого, тому код належить Марії, а посилання Петрові
-async function requestMariaCode() {
+async function requestMariaCode(contact: "email" | "phone") {
 	await register(maria);
 	const cookie = await signIn("maria");
-	const requested = await request(app)
-		.post("/auth/contacts/email/code")
-		.set("Cookie", cookie);
-	expect(requested.status).toBe(202);
-	const code = emailCode(services.emails.at(-1));
+	const code = await services.requestCode[contact](app, cookie);
 	return () =>
 		request(app)
-			.post("/auth/contacts/email/confirm")
+			.post(`/auth/contacts/${contact}/confirm`)
 			.set("Cookie", cookie)
 			.send({ code });
 }
@@ -320,14 +316,20 @@ async function requestPetroReset() {
 			.send({ token, newPassword: "a brand new passphrase" });
 }
 
-test("a changed email deletes its code, even when the old one returns", async () => {
-	const confirm = await requestMariaCode();
+test.each([
+	["email", "new@example.com"],
+	["phone", "+380509998877"],
+] as const)(
+	"a changed %s deletes its code, even when the old one returns",
+	async (contact, value) => {
+		const confirm = await requestMariaCode(contact);
 
-	await correct(3, { email: "new@example.com" });
-	await correct(3, { email: maria.email });
+		await correct(3, { [contact]: value });
+		await correct(3, { [contact]: maria[contact] });
 
-	expect((await confirm()).status).toBe(400);
-});
+		expect((await confirm()).status).toBe(400);
+	},
+);
 
 test("a changed email deletes the reset link, even when the old one returns", async () => {
 	const reset = await requestPetroReset();
@@ -339,7 +341,7 @@ test("a changed email deletes the reset link, even when the old one returns", as
 });
 
 test("other changes and an equal email keep the code", async () => {
-	const confirm = await requestMariaCode();
+	const confirm = await requestMariaCode("email");
 
 	const response = await correct(3, {
 		firstName: "Marta",
