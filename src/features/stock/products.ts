@@ -1,5 +1,15 @@
 import Sqlite from "better-sqlite3";
-import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import {
+	and,
+	asc,
+	count,
+	eq,
+	isNotNull,
+	isNull,
+	ne,
+	or,
+	sql,
+} from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { isActive } from "../employees/employees.js";
 import { hasMovements, stockLevels } from "./movements.js";
@@ -46,6 +56,15 @@ export function addProduct(
 	}
 }
 
+// Текст уже нормалізовано. Не LIKE: для нього % і _ є шаблонами.
+// SKU не зберігається, тому збираємо його так само, як toProductResponse, але малими літерами
+function contains(text: string) {
+	return or(
+		sql`instr(${products.normalizedName}, ${text}) > 0`,
+		sql`instr('p-' || printf('%06d', ${products.id}), ${text}) > 0`,
+	);
+}
+
 // Залишок у тисячних частках, як і кількості рухів
 function withStock(db: Pick<Database, "select">, found: Product[]) {
 	const levels = stockLevels(
@@ -60,11 +79,12 @@ function withStock(db: Pick<Database, "select">, found: Product[]) {
 
 export function listProducts(
 	db: Database,
-	{ page, limit, archived }: ProductQuery,
+	{ page, limit, archived, search }: ProductQuery,
 ) {
-	const matches = archived
-		? isNotNull(products.archivedAt)
-		: isNull(products.archivedAt);
+	const matches = and(
+		archived ? isNotNull(products.archivedAt) : isNull(products.archivedAt),
+		search === "" ? undefined : contains(search),
+	);
 	const found = db
 		.select()
 		.from(products)

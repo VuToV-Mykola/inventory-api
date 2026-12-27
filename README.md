@@ -130,7 +130,11 @@ Two products cannot have the same name. Names that differ only in letter case, e
 
 `PATCH /products/:id` takes JSON with `name`, `unit` or both, under the same rules as addition. The name can be corrected at any time, and the unit only until the first movement; after that a different unit responds 409 and names `unit` in `error.fields`, even if the stock level is 0. The current unit is always accepted. When one part of the request is refused, nothing changes. The SKU stays the same.
 
-`GET /products` returns `products`, `page`, `limit` and `total`, in the order in which they were added. It shows only products that are not archived, and `?archived=true` shows only archived ones. `?archived=false` is the default, and any other value responds 400. `total` counts all products that match the filter. The pages work like those of `GET /employees`. An unknown product responds 404.
+`GET /products` returns `products`, `page`, `limit` and `total`, in the order in which they were added. It shows only products that are not archived, and `?archived=true` shows only archived ones. `?archived=false` is the default, and any other value responds 400. `total` counts all products that match the filters.
+
+`?search=` finds products whose name or SKU contains the text, for example `?search=000012`. Letter case, extra spaces and Unicode form do not matter. The text is one phrase, so its words must stand together in the same order, and `%` and `_` are ordinary characters. An empty search does not filter, and one longer than 200 characters responds 400. The search works together with `archived` and the pages.
+
+The pages work like those of `GET /employees`. An unknown product responds 404.
 
 A role that does not allow the action responds 403.
 

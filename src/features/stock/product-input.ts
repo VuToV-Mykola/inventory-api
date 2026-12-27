@@ -39,6 +39,13 @@ export const productQuerySchema = pageQuerySchema.extend({
 		.enum(["true", "false"], "Must be true or false")
 		.default("false")
 		.transform((value) => value === "true"),
+	// Порожній текст означає, що пошуку немає
+	search: z
+		.string("Must be one text")
+		.trim()
+		.max(200, "Must have at most 200 characters")
+		.transform(normalizeText)
+		.default(""),
 });
 
 // Дані, які вже пройшли перевірку
