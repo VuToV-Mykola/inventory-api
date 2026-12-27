@@ -16,8 +16,9 @@ export const newMovementSchema = z.object({
 		.optional()
 		// Порожній коментар означає те саме, що й відсутній
 		.transform((comment) => comment || null),
-	// Той самий UUID може надійти в іншому регістрі
-	[keyHeader]: z.uuid("Must be a UUID").transform((key) => key.toLowerCase()),
+	// Той самий UUID може надійти в іншому регістрі.
+	// Не z.uuid(): він приймає лише UUID стандартних версій
+	[keyHeader]: z.guid("Must be a UUID").transform((key) => key.toLowerCase()),
 });
 
 // Дані, які вже пройшли перевірку. Кількість ще не звірено з одиницею товару

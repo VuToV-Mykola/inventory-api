@@ -88,6 +88,13 @@ test.each([{}, { sku: "MY-1" }])(
 	},
 );
 
+test("names both fields when the body is an array", async () => {
+	const response = await correct(1, []);
+
+	expect(response.status).toBe(400);
+	expect(Object.keys(response.body.error.fields)).toEqual(["name", "unit"]);
+});
+
 test("names every invalid field and changes nothing", async () => {
 	const both = await correct(1, { name: " ", unit: "gram" });
 	const one = await correct(1, { name: "я".repeat(201), unit: "piece" });

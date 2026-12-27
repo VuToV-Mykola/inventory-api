@@ -1,8 +1,9 @@
-import { json, Router } from "express";
+import { json, type RequestHandler, Router } from "express";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
 import { requireRole } from "../auth/role-check.js";
+import { isActive } from "../employees/employees.js";
 import { keyHeader, newMovementSchema } from "./movement-input.js";
 import {
 	listMovements,
@@ -25,6 +26,19 @@ import {
 	toProductResponse,
 } from "./products.js";
 
+function unauthorized() {
+	return new HttpError(401, "Unauthorized");
+}
+
+// Поки надходило тіло запиту, працівника могли деактивувати.
+// Без цієї перевірки він отримав би 400 або 404 замість 401
+function requireStillActive(db: Database): RequestHandler {
+	return (_req, res, next) => {
+		if (!isActive(db, res.locals.employee.id)) throw unauthorized();
+		next();
+	};
+}
+
 function productNotFound() {
 	return new HttpError(404, "Product not found");
 }
@@ -43,7 +57,7 @@ type Refusal = Extract<
 function refusalError(refusal: Refusal) {
 	switch (refusal.reason) {
 		case "employee is deactivated":
-			return new HttpError(401, "Unauthorized");
+			return unauthorized();
 		case "unknown product":
 			return productNotFound();
 		case "taken name":
@@ -74,13 +88,16 @@ function refusalError(refusal: Refusal) {
 
 export function createStockRouter(db: Database) {
 	const router = Router();
+	const stillActive = requireStillActive(db);
 
 	router.post(
 		"/products",
 		requireRole("administrator", "manager"),
 		json(),
+		stillActive,
 		(req, res) => {
-			const body = newProductSchema.safeParse(req.body ?? {});
+			// Копія, бо тіло може бути масивом: тоді схема не назвала б полів
+			const body = newProductSchema.safeParse({ ...req.body });
 			if (!body.success) throw invalidRequest(body.error);
 
 			const addition = addProduct(db, {
@@ -116,9 +133,10 @@ export function createStockRouter(db: Database) {
 		"/products/:id",
 		requireRole("administrator", "manager"),
 		json(),
+		stillActive,
 		(req, res) => {
 			const id = parseId(req.params.id, productNotFound);
-			const body = productChangeSchema.safeParse(req.body ?? {});
+			const body = productChangeSchema.safeParse({ ...req.body });
 			if (!body.success) throw invalidRequest(body.error);
 
 			const change = changeProduct(db, {
@@ -158,6 +176,7 @@ export function createStockRouter(db: Database) {
 			`/products/:id/${path}`,
 			requireRole("manager", "worker"),
 			json(),
+			stillActive,
 			(req, res) => {
 				const productId = parseId(req.params.id, productNotFound);
 				// Ключ перевіряємо разом із тілом, щоб назвати всі помилки одразу

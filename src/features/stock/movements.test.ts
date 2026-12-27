@@ -285,6 +285,14 @@ describe("repeated request", () => {
 		expect(await stockOf(cups)).toBe(0);
 	});
 
+	// Формат UUID правильний, хоч стандартної версії з такими цифрами немає
+	test("can be any UUID", async () => {
+		const key = "12345678-1234-1234-1234-123456789012";
+
+		expect((await receive(cups, { quantity: 1 }, { key })).status).toBe(201);
+		expect((await receive(cups, { quantity: 1 }, { key })).status).toBe(200);
+	});
+
 	test("names a malformed key together with the invalid fields", async () => {
 		const response = await receive(cups, { quantity: 0 }, { key: "abc" });
 

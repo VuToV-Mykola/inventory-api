@@ -72,6 +72,13 @@ describe("addition", () => {
 		expect(found.body.products).toEqual([response.body]);
 	});
 
+	test("names every field when the body is an array", async () => {
+		const response = await add([]);
+
+		expect(response.status).toBe(400);
+		expect(Object.keys(response.body.error.fields)).toEqual(["name", "unit"]);
+	});
+
 	test("names every missing field", async () => {
 		const response = await add({});
 
