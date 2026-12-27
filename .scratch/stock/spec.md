@@ -107,14 +107,15 @@ The API never lets a stock level become negative: an issue larger than the stock
 - A movement has `id`, `type` (`receipt` or `issue`), `quantity`, `comment` (`null` when there is none), `createdAt` (ISO 8601, UTC) and `employee` with only `id`, `firstName` and `lastName`.
 - Errors keep the existing format: a message, and `fields` when specific fields are at fault. Messages are in English, like the existing ones.
 - An unknown or malformed product id responds 404. A role that does not allow the action responds 403.
-- An acting employee who was deactivated during the request receives 401, before any other result of the operation.
+- An acting employee who was deactivated during the request receives 401, before any other result of the operation. This includes a deactivation while the body of the request is still arriving: 401 comes before invalid fields and an unknown product.
+- A body that is an array counts as an object without fields, so the response names the required fields.
 
 ### Products
 
 - `POST /products` takes `name` and `unit`, both required. `PATCH /products/:id` takes `name`, `unit` or both; a request with neither responds 400 and names both.
 - A name has 1 to 200 characters after trimming.
-- Names are compared in a normalized form: Unicode NFC, trimmed, with each run of whitespace replaced by one space, in lower case. The product keeps the name as entered, only trimmed.
-- The normalized name is stored in its own column with a unique index. SQLite ignores letter case only for Latin letters, so the normalization happens in the application. The database, not a check in advance, decides between two simultaneous requests.
+- Names are compared in a normalized form: trimmed, with each run of whitespace replaced by one space, in lower case, and then in Unicode NFC. NFC comes last, because some letters have a single character only in lower case, for example `ǰ`. The product keeps the name as entered, only trimmed.
+- The normalized name is stored in its own column with a unique index. SQLite ignores letter case only for Latin letters, so the normalization happens in the application. The database, not a check in advance, decides between two simultaneous additions. A correction checks the name under the write lock, so that one refusal can name both `name` and `unit`; the unique index stays behind it.
 - A taken name responds 409 and names `name`. Archived products count.
 - Units are `piece`, `kilogram`, `litre` and `metre`. A `piece` quantity is whole; the others allow up to 3 decimal places. The list is in the code.
 - A changed unit responds 409 and names `unit` when the product has any movement. Sending the current unit is not a change. When one part of a `PATCH` is refused, nothing changes.
@@ -140,7 +141,7 @@ The API never lets a stock level become negative: an issue larger than the stock
 
 ### Repeated requests
 
-- Both movement endpoints require the `Idempotency-Key` header with a UUID. A missing or malformed key responds 400 and names the header. Letter case in the UUID does not matter.
+- Both movement endpoints require the `Idempotency-Key` header with a UUID. A missing or malformed key responds 400 and names the header. Any version of UUID is accepted, and letter case does not matter.
 - The key is stored with the movement, unique among all movements, without a time limit.
 - A repeat with the same author, product, type, quantity and comment responds 200 with the movement already recorded, even if the product has since been archived or the stock level is no longer sufficient.
 - The same key with any difference responds 409.
@@ -178,7 +179,7 @@ Coverage:
 - **Access**: every endpoint for every role, and an employee deactivated during each kind of change.
 - **Products**: SKU format, every invalid field, duplicate names in Cyrillic with different case and spaces, a name taken by an archived product, two simultaneous additions, and unit changes before and after the first movement.
 - **Archiving**: refusal with stock, a repeat, restoration with the same SKU and history, and refused movements.
-- **Movements**: limits of quantity and comment, decimal places for each unit, exact sums such as 0.1 + 0.2, values such as 1.005, an issue of the whole stock level, an issue that is too large, two simultaneous issues, and an author or time in the request without effect.
+- **Movements**: limits of quantity and comment, decimal places for each unit, exact sums such as 0.1 + 0.2, values such as 1.005, an issue of the whole stock level, an issue that is too large, two simultaneous issues in one server and in two servers with the same database file, and an author or time in the request without effect.
 - **Repeated requests**: a missing or malformed key, a repeat with the same data, a difference in each part of the data, a repeat after archiving, two simultaneous requests with one key, and a key reused after a refusal.
 - **Lists**: stock levels, products without movements, order, pages, `total` with filters, search by name and SKU in any case, `%` and `_` in the search, archived products, and no contacts of the author in the history.
 - The existing employee tests pass without changes after the page rules move to shared code.

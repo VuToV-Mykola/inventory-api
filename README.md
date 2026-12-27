@@ -128,7 +128,7 @@ A product has `id`, `sku`, `name`, `unit`, `archived` and `stock`. `stock` is th
 
 Two products cannot have the same name. Names that differ only in letter case, extra spaces or Unicode form count as the same, in Cyrillic as well as in Latin. The name of an archived product stays taken. A taken name responds 409 and names `name` in `error.fields`. The product keeps the name as entered, without spaces at the ends.
 
-`PATCH /products/:id` takes JSON with `name`, `unit` or both, under the same rules as addition. The name can be corrected at any time, and the unit only until the first movement; after that a different unit responds 409 and names `unit` in `error.fields`, even if the stock level is 0. The current unit is always accepted. When one part of the request is refused, nothing changes. The SKU stays the same.
+`PATCH /products/:id` takes JSON with `name`, `unit` or both, under the same rules as addition. The name can be corrected at any time, and the unit only until the first movement; after that a different unit responds 409 and names `unit` in `error.fields`, even if the stock level is 0. The current unit is always accepted. When one part of the request is refused, nothing changes, and `error.fields` names every refused field. The SKU stays the same.
 
 `GET /products` returns `products`, `page`, `limit` and `total`, in the order in which they were added. It shows only products that are not archived, and `?archived=true` shows only archived ones. `?archived=false` is the default, and any other value responds 400. `total` counts all products that match the filters.
 
@@ -141,6 +141,10 @@ A role that does not allow the action responds 403.
 ### Archiving
 
 Archive a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived; otherwise the response is 409. An archived product keeps its SKU and history, can still be opened and corrected under the same rules, but a new movement of it responds 409. Restoration returns it to the usual list. Repeating either action responds 200 and changes nothing.
+
+### Deactivation during a request
+
+An employee deactivated while their request to change a product or record a movement is in progress receives 401 before any other error, and nothing changes.
 
 ## Movements
 
@@ -160,7 +164,7 @@ An issue larger than the stock level responds 409, and `error.fields.quantity` g
 
 ### Repeated requests
 
-Every request that records a movement needs an `Idempotency-Key` header with a UUID. A missing or malformed key responds 400 and names the header in `error.fields`. Create a new key for each movement, and send the same key again when the response was lost:
+Every request that records a movement needs an `Idempotency-Key` header with a UUID of any version, in any letter case. A missing or malformed key responds 400 and names the header in `error.fields`. Create a new key for each movement, and send the same key again when the response was lost:
 
 - The same key with the same author, product, type, quantity and comment responds 200 with the movement already recorded. Nothing is recorded twice. This also works when the stock level is no longer sufficient for the issue or the product has since been archived.
 - The same key with any difference responds 409.
