@@ -4,14 +4,17 @@ import { pinoHttp } from "pino-http";
 import {
 	createAuthRouter,
 	createLoginRouter,
+	createPasswordRouter,
 } from "./features/auth/auth.router.js";
 import { createContactsRouter } from "./features/auth/contacts.router.js";
+import { requireConfirmedContacts } from "./features/auth/contacts-check.js";
 import { requireSession } from "./features/auth/session-check.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
 import type { Database } from "./shared/db/database.js";
 import type { SendEmail } from "./shared/email/email-sender.js";
 import { createErrorHandler, notFoundHandler } from "./shared/http/errors.js";
+import type { TelegramBot } from "./shared/telegram/telegram-bot.js";
 
 // Токен сесії є і в запиті, і у відповіді на вхід
 const secretHeaders = [
@@ -27,6 +30,8 @@ interface AppDependencies {
 	trustProxy?: number;
 	// Немає, якщо SMTP не налаштовано
 	sendEmail?: SendEmail | undefined;
+	// Немає, якщо Telegram не налаштовано
+	telegramBot?: TelegramBot | undefined;
 }
 
 export function createApp({
@@ -35,9 +40,15 @@ export function createApp({
 	cookieSecure = true,
 	trustProxy = 0,
 	sendEmail,
+	telegramBot,
 }: AppDependencies) {
 	if (!sendEmail) {
 		logger.warn("SMTP is not configured: email confirmation is not available");
+	}
+	if (!telegramBot) {
+		logger.warn(
+			"Telegram is not configured: phone confirmation is not available",
+		);
 	}
 
 	const app = express();
@@ -50,8 +61,12 @@ export function createApp({
 
 	// Усе, що підключено нижче, потребує сесії, навіть невідомі адреси
 	app.use(requireSession(db));
-	app.use(createAuthRouter({ db, logger, cookieSecure }));
-	app.use(createContactsRouter({ db, logger, sendEmail }));
+	app.use(createAuthRouter({ db, cookieSecure }));
+	app.use(createContactsRouter({ db, logger, sendEmail, telegramBot }));
+
+	// Усе, що підключено нижче, потребує ще й підтверджених контактів
+	app.use(requireConfirmedContacts);
+	app.use(createPasswordRouter({ db, logger }));
 	app.use(createEmployeesRouter(db));
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));

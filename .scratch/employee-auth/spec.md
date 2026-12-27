@@ -14,7 +14,7 @@ Employees sign in with a username, email or phone number and a password. A succe
 
 An administrator registers employees, gives each one a role, and deactivates those who leave. Deactivation ends all of the employee's sessions at once and prevents new ones. The first administrator is created with a command on the server.
 
-A registered employee signs in and confirms their email and phone number with codes sent to them. Until both are confirmed, they cannot use the rest of the API. An administrator created with the command also confirms their contacts with real codes, which proves that the email and SMS services work, but their access is not limited in the meantime.
+A registered employee signs in and confirms their email and phone number with codes sent to them. Until both are confirmed, they cannot use the rest of the API. An administrator created with the command also confirms their contacts with real codes, which proves that the email service and the Telegram bot work, but their access is not limited in the meantime.
 
 Employees can change their own password. An employee who forgot it can reset it through email.
 
@@ -60,7 +60,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### Contact confirmation
 
-27. As an employee, I want to receive a code by email and a code by SMS, so that I can prove that both contacts are mine.
+27. As an employee, I want to receive a code by email and a code in Telegram, so that I can prove that both contacts are mine.
 28. As an employee, I want to ask for the codes after I sign in, so that they do not expire before I first use the system.
 29. As an employee, I want to request a new code when the previous one is lost or expired, so that I am not stuck.
 30. As an employee, I want to see which of my contacts are still unconfirmed, so that I know what is left to do.
@@ -68,8 +68,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 32. As an administrator, I want to correct an employee's email or phone number, so that a typing mistake at registration does not lock them out.
 33. As an administrator, I want a corrected contact to require confirmation again, so that a new mistake is noticed.
 34. As an administrator, I want to see which employees have unconfirmed contacts, so that I can help them.
-35. As the person who deploys the API, I want the administrator created with the command to have full access before confirming their contacts, so that the system can be managed even when email or SMS does not work.
-36. As the shop owner, I want codes to be limited in lifetime, attempts and number, so that they cannot be guessed and SMS costs stay under control.
+35. As the person who deploys the API, I want the administrator created with the command to have full access before confirming their contacts, so that the system can be managed even when email or Telegram does not work.
+36. As the shop owner, I want codes to be limited in lifetime, attempts and number, so that they cannot be guessed and nobody is flooded with messages.
 
 ### Passwords
 
@@ -88,7 +88,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 46. As the shop owner, I want failed sign-ins and reset requests not to reveal who works in the shop, so that outsiders cannot collect that information.
 47. As the shop owner, I want a leaked database file not to give access to sessions or passwords, so that a lost backup is not a break-in.
 48. As the shop owner, I want tokens, passwords and confirmation codes to be absent from the logs, so that access to logs does not give access to the system.
-49. As a developer, I want to run the API locally without an email server or a Twilio account, so that I can work on unrelated features.
+49. As a developer, I want to run the API locally without an email server or a Telegram bot, so that I can work on unrelated features.
 
 ## Implementation Decisions
 
@@ -136,6 +136,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - **Employee**: id, first name, last name, username, email, phone number, role, password hash, creation time, the times when the email and the phone number were confirmed, whether access is exempt from contact confirmation, and deactivation time. The exemption is set only by the first administrator command. A confirmation time is empty while the contact is unconfirmed; the deactivation time is empty while the employee is active.
 - **Session**: token hash, employee, creation time, expiry time.
 - **Password reset**: token hash, employee, expiry time. An employee has at most one.
+- **Telegram chat**: phone number, chat. A phone number has at most one chat, and a chat has at most one phone number. It does not reference an employee, because the contact of an employee can be corrected after the number was shared.
 - **Confirmation code**: employee, contact type, the contact value it was sent to, code hash, failed attempts, expiry time. An employee has at most one per contact type.
 - Username, email and phone number are each required and unique. The database enforces uniqueness, because a check in code alone allows two simultaneous registrations.
 - Sessions, password resets and confirmation codes reference the employee through foreign keys.
@@ -171,14 +172,14 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### Contact confirmation
 
-- Codes are sent when the signed-in employee requests them, not at registration. Registration therefore works without email and SMS services.
+- Codes are sent when the signed-in employee requests them, not at registration. Registration therefore works without the email service and the Telegram bot.
 - A code has 6 digits from a cryptographically secure random source, works once and expires after 10 minutes. A new request replaces the previous code.
 - After 5 failed attempts the code is deleted. An invalid, used or expired code responds 400 with one common message.
 - An employee may request 1 code per minute and 5 per hour for each contact. Above the limit the response is 429. The hour is the last 60 minutes, not a period that starts with the first request: otherwise almost twice as many codes could be sent within a few minutes.
 - Only a hash of the code is stored. Six digits are easy to recover from a hash, so the real protection is the short lifetime, the attempt limit, and the need for that employee's session.
 - A code confirms only the contact value it was sent to.
 - A request for a contact that is already confirmed responds 409.
-- Email and phone codes share one implementation and differ only in how the message is sent.
+- Email and phone codes share one implementation. They differ in how the message is sent, and a phone code also needs a phone number shared with the Telegram bot.
 - The response waits for the message to be accepted by the service. If the service refuses it or is unreachable, the response is 502 and the cause is logged.
 - When the service for a contact is not configured, the server starts and logs a warning, and a request for a code responds 503.
 - An administrator may change an employee's email, phone number, or both. A changed contact becomes unconfirmed, and its code is deleted. A changed email also deletes any password reset. A value equal to the current one changes nothing.
@@ -186,11 +187,16 @@ Employees can change their own password. An employee who forgot it can reset it 
 - The administrator created with the command starts with both contacts unconfirmed and confirms them with real codes, but their access is never limited. Administrators registered over the API are limited until they confirm, like everyone else.
 - An employee can sign in with a contact that is not confirmed yet. The password is still required.
 
-### SMS
+### Telegram
 
-- SMS is sent with a direct HTTPS request to the Twilio Messages API, authenticated with an API key. The Twilio SDK is not used.
-- Twilio Verify was rejected: email codes need our own implementation anyway, and Verify charges for each confirmation on top of the SMS.
-- The sender is configurable. For Ukrainian numbers Twilio recommends an alphanumeric sender name, which does not need prior registration there.
+- Phone codes are sent by a Telegram bot with direct HTTPS requests to the Bot API, without an SDK.
+- The original plan was SMS through Twilio. The project owner replaced it in ticket 08, because delivery must be completely free. A Twilio trial account sends only its own templates, so it cannot send our code, and a paid account charges for each SMS.
+- Other messengers were rejected for the same reason: WhatsApp charges for authentication messages, Viber creates new bots only on commercial terms, and Telegram Gateway charges for each code.
+- A bot cannot write to a phone number first. The employee opens the bot once and shares their number with its button. Until then a request for a phone code responds 409 with the address of the bot, and does not count towards the limits.
+- The bot accepts only the sender's own contact: the user in the contact must be the sender, and the message must not be forwarded, because a forwarded contact can be out of date. The Telegram documentation does not promise that this proves ownership of the number.
+- When an account shares another number, the old number loses its chat, because it could have passed to another person. When another account shares the same number, the code goes to that account.
+- The bot works only in private chats and never reveals whether a number belongs to an employee.
+- The server receives messages with long polling. A webhook was rejected because it needs a public HTTPS address. Only one server can poll a bot.
 
 ### Passwords
 
@@ -217,7 +223,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - Confirmation takes the token and the new password. It changes the password, deletes the token and deletes all of the employee's sessions in one transaction. It does not sign the employee in.
 - Email is sent over SMTP with `nodemailer`.
 - When SMTP is not configured, the server starts, logs a warning, and responds 503 to every reset request.
-- All email and SMS texts are in English, like the existing API messages.
+- All email and Telegram texts are in English, like the existing API messages.
 
 ### First administrator
 
@@ -228,16 +234,16 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 New variables, validated at startup like the existing ones and documented in the README and in the example environment file:
 
-| Variable                                                                   | Default | Meaning                                                                                         |
-| -------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `COOKIE_SECURE`                                                            | `true`  | Send the session cookie only over HTTPS                                                         |
-| `TRUST_PROXY`                                                              | `0`     | Number of reverse proxies in front of the API                                                   |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`                                      | none    | Email server and sender address                                                                 |
-| `SMTP_USER`, `SMTP_PASSWORD`                                               | none    | Email server credentials, optional but only as a pair                                           |
-| `PASSWORD_RESET_URL`                                                       | none    | Frontend page that the reset link opens; added in ticket 09 and required with SMTP from then on |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_FROM` | none    | Twilio credentials and SMS sender; all or none                                                  |
+| Variable                                      | Default | Meaning                                                                                         |
+| --------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `COOKIE_SECURE`                               | `true`  | Send the session cookie only over HTTPS                                                         |
+| `TRUST_PROXY`                                 | `0`     | Number of reverse proxies in front of the API                                                   |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`         | none    | Email server and sender address                                                                 |
+| `SMTP_USER`, `SMTP_PASSWORD`                  | none    | Email server credentials, optional but only as a pair                                           |
+| `PASSWORD_RESET_URL`                          | none    | Frontend page that the reset link opens; added in ticket 09 and required with SMTP from then on |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | none    | Telegram bot that sends phone codes; both or none                                               |
 
-Partial SMTP or Twilio configuration is a startup error.
+Partial SMTP or Telegram configuration is a startup error.
 
 ### Logging
 
@@ -248,15 +254,15 @@ Partial SMTP or Twilio configuration is a startup error.
 
 - The project documentation gets a step-by-step guide in English for a person who has not used these services before. The README links to it.
 - It covers the email server: what is needed from the provider, the variables, and how to find out why an email did not arrive.
-- It covers Twilio: account, API key, sender name, trial account limits, permission to send to the needed countries, the variables, and where to see delivery errors.
+- It covers Telegram: creating the bot, the variables, what an employee does in the bot, and how to find out why a code did not arrive.
 - It ends with the live check from the testing decisions.
 - Every provider step is checked against the current official documentation when the guide is written. The guide contains no real credentials, and explains that they belong only in the local environment file or the server's secret storage.
-- The email part is delivered in ticket 06, the Twilio part in ticket 08, and the reset link address in ticket 09.
+- The email part is delivered in ticket 06, the Telegram part in ticket 08, and the reset link address in ticket 09.
 
 ### Dependencies
 
 - Runtime: `argon2`, `cookie-parser`, `express-rate-limit`, `nodemailer`.
-- SMS needs no package: Node.js has a built-in HTTP client.
+- Telegram needs no package: Node.js has a built-in HTTP client.
 - Development: `smtp-server` and the type packages for the libraries that need them.
 
 ### Delivery order
@@ -287,7 +293,7 @@ Agreed with the project owner:
 
 - **HTTP requests to the assembled application with a real SQLite file.** This is the main seam, and it already exists: the health and unknown-route tests work this way and are the model to follow. Test databases are prepared with the generated migrations, so the migrations are tested too. Hashing, sessions and phone number formatting have no separate unit tests.
 - **A real SMTP server inside the test process**, built with `smtp-server`. The application sends email to it through `nodemailer`. Tests read the reset link and the email codes from the received messages and continue over HTTP.
-- **A local HTTP server that stands in for Twilio**, for automated tests with test employees only. Tests read SMS codes from the requests it receives and never contact Twilio. The address of the Twilio API is passed to the SMS sender when it is created, not read from the environment.
+- **A local HTTP server that stands in for Telegram**, for automated tests with test employees only. Tests share phone numbers through it, read codes from the messages it receives, and never contact Telegram. The address of the Bot API is passed to the bot when it is created, not read from the environment.
 
 Supporting entry points:
 
@@ -296,15 +302,15 @@ Supporting entry points:
 
 ### Live check
 
-Automated tests do not prove that the real services are configured correctly. Real employees, including the first administrator, always confirm their contacts through the real email server and Twilio; there is no test mode in the running application.
+Automated tests do not prove that the real services are configured correctly. Real employees, including the first administrator, always confirm their contacts through the real email server and Telegram bot; there is no test mode in the running application.
 
 After the services are configured, a person performs this check once in each environment and records the result in the ticket:
 
-1. The first administrator requests both codes, receives a real email and a real SMS, and confirms both contacts.
+1. The first administrator requests both codes, receives a real email and a real Telegram message, and confirms both contacts.
 2. A real employee is registered, is refused access, confirms both contacts, and gains access.
 3. After password reset is delivered, one of them resets their password with the link from a real email.
 
-Ticket 06 also needs the email half of check 1. Ticket 08 is complete only after checks 1 and 2, and ticket 09 only after check 3.
+Ticket 06 also needs the email half of check 1. Ticket 08 is complete after check 1, because the project owner decided to skip check 2 there. Ticket 09 is complete only after check 3.
 
 ### Coverage
 
@@ -320,7 +326,7 @@ Behavior that must be covered:
 - An administrator who is deactivated while their request is in progress cannot activate or register an employee, or correct a contact: the response is 401 and nothing changes.
 - Limits: the eleventh failed attempt responds 429, and another employee on the same IP address can still sign in.
 - Confirmation: an employee with an unconfirmed contact is refused everywhere except the listed endpoints; access opens only after both contacts are confirmed; the command's administrator starts unconfirmed, is not limited, and can confirm both contacts.
-- Codes: single use, expiry, replacement by a newer code, deletion after five failed attempts, request limits, 502 when the service refuses the message, 503 without configuration.
+- Codes: single use, expiry, replacement by a newer code, deletion after five failed attempts, request limits, 502 when the service refuses the message, 503 without configuration, 409 for a phone number that was not shared with the bot.
 - A corrected contact must be confirmed again, and a code sent to the old value does not confirm the new one.
 - Reset tokens: single use, expiry, and replacement by a newer request; no email for unknown or deactivated employees or unconfirmed addresses; 503 without SMTP.
 - Logs contain neither the session token, the password nor the codes.
@@ -335,6 +341,7 @@ Behavior that must be covered:
 - Two-factor authentication and external identity providers.
 - A list of active sessions, and "sign out everywhere".
 - Role permissions for stock features. Until those features exist, a manager differs from a worker only in access to the employee list.
+- Phone confirmation without Telegram: by SMS, WhatsApp or Viber.
 - The frontend, including the page that the reset link opens.
 - CORS and clients on another site.
 - Rate limits shared between several servers.
@@ -343,9 +350,9 @@ Behavior that must be covered:
 
 - Until ticket 09 is delivered, a forgotten password can only be handled manually on the server.
 - Employees registered before ticket 08 is delivered must confirm their contacts once it is.
-- If email or SMS stops working, new employees cannot finish confirmation. Employees who are already confirmed, and administrators created with the command, are not affected.
+- If email or Telegram stops working, new employees cannot finish confirmation. Employees who are already confirmed, and administrators created with the command, are not affected.
 - An administrator created with the command cannot reset a forgotten password by email until their email is confirmed.
 - An administrator registered over the API who changes their own contacts is limited until they confirm them. If they are the only administrator and the service does not work, access is regained with the first administrator command.
-- The price of an SMS to Ukraine and the exact sender rules of the Twilio account were not checked. Check them in the Twilio Console before ticket 08.
+- An employee without a Telegram account on their phone number cannot confirm it. Only the first administrator command gives access without confirmation.
 - `TRUST_PROXY` must match the real deployment. If it is too low, all employees share the proxy's address and its limit. If it is too high, a client can forge its address and avoid the limit.
 - Two active administrators can each deactivate the other, but not both: the first deactivation ends the other administrator's session, and the transaction rejects a request that was already in progress.

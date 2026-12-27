@@ -112,4 +112,50 @@ describe("loadConfig", () => {
 			);
 		});
 	});
+
+	describe("Telegram", () => {
+		const bot = {
+			TELEGRAM_BOT_TOKEN: "123456:telegram-secret",
+			TELEGRAM_BOT_USERNAME: "inventory_shop_bot",
+		};
+
+		test("is off when no variables are set", () => {
+			expect(loadConfig({}).telegram).toBeUndefined();
+		});
+
+		test("reads the bot", () => {
+			expect(loadConfig(bot).telegram).toEqual({
+				token: "123456:telegram-secret",
+				username: "inventory_shop_bot",
+			});
+		});
+
+		test.each(Object.keys(bot))(
+			"stops the startup and names the missing %s",
+			(name) => {
+				expect(() => loadConfig({ ...bot, [name]: undefined })).toThrow(name);
+			},
+		);
+
+		test.each([
+			["TELEGRAM_BOT_TOKEN", ""],
+			["TELEGRAM_BOT_TOKEN", "telegram-secret"],
+			["TELEGRAM_BOT_TOKEN", "123456:telegram/secret"],
+			["TELEGRAM_BOT_USERNAME", ""],
+			["TELEGRAM_BOT_USERNAME", "@inventory_shop_bot"],
+			["TELEGRAM_BOT_USERNAME", "https://t.me/inventory_shop_bot"],
+		])("rejects %s=%j and names the variable", (name, value) => {
+			expect(() => loadConfig({ ...bot, [name]: value })).toThrow(name);
+		});
+
+		test("does not show the token in the error", () => {
+			const env = { ...bot, TELEGRAM_BOT_TOKEN: "123456:telegram secret" };
+
+			expect(() => loadConfig(env)).toThrow(
+				expect.objectContaining({
+					message: expect.not.stringContaining("telegram secret"),
+				}),
+			);
+		});
+	});
 });

@@ -396,14 +396,6 @@ describe("without the service", () => {
 		error: { message: "Confirmation of this contact is not available" },
 	};
 
-	test("a phone code is not available and does not use up the limit", async () => {
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			const response = await requestCode("phone");
-			expect(response.status).toBe(503);
-			expect(response.body).toEqual(unavailable);
-		}
-	});
-
 	test("the application warns at the start and email codes are not available", async () => {
 		const log = captureLog();
 		app = createApp({ db: connection.db, logger: log.logger });

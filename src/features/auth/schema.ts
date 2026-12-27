@@ -15,6 +15,13 @@ export const sessions = sqliteTable("sessions", {
 	expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+// Бот не може знайти чат за номером, тому пам'ятає, хто поділився яким номером.
+// Номер не обов'язково належить працівнику: його контакт можуть виправити пізніше
+export const telegramChats = sqliteTable("telegram_chats", {
+	phone: text().primaryKey(),
+	chatId: integer("chat_id").notNull().unique(),
+});
+
 export const contactTypes = ["email", "phone"] as const;
 export type ContactType = (typeof contactTypes)[number];
 

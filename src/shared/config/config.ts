@@ -1,8 +1,13 @@
 import { z } from "zod";
 import type { SmtpConfig } from "../email/email-sender.js";
+import type { TelegramConfig } from "../telegram/telegram-bot.js";
 
 const smtpServer = ["SMTP_HOST", "SMTP_PORT", "SMTP_FROM"] as const;
 const smtpCredentials = ["SMTP_USER", "SMTP_PASSWORD"] as const;
+const telegramVariables = [
+	"TELEGRAM_BOT_TOKEN",
+	"TELEGRAM_BOT_USERNAME",
+] as const;
 
 const variablesSchema = z.object({
 	// min(1) відхиляє і порожній PORT: coerce перетворює "" на 0
@@ -27,6 +32,17 @@ const variablesSchema = z.object({
 	SMTP_FROM: z.email("Must be a valid email address").optional(),
 	SMTP_USER: z.string().min(1).optional(),
 	SMTP_PASSWORD: z.string().min(1).optional(),
+	TELEGRAM_BOT_TOKEN: z
+		.string()
+		.regex(
+			/^\d+:[A-Za-z0-9_-]+$/,
+			"Must be the token from BotFather: digits, a colon and a key",
+		)
+		.optional(),
+	TELEGRAM_BOT_USERNAME: z
+		.string()
+		.regex(/^\w{5,32}$/, "Must be the username of the bot without @")
+		.optional(),
 });
 
 type Variables = z.output<typeof variablesSchema>;
@@ -51,6 +67,12 @@ const envSchema = variablesSchema.superRefine((env, context) => {
 			"SMTP_USER and SMTP_PASSWORD must be set together",
 		);
 	}
+	if (telegramVariables.some(isSet)) {
+		requireAll(
+			telegramVariables,
+			"TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME must be set together",
+		);
+	}
 });
 
 function smtpConfig(env: Variables): SmtpConfig | undefined {
@@ -64,6 +86,11 @@ function smtpConfig(env: Variables): SmtpConfig | undefined {
 		from,
 		credentials: user && password ? { user, password } : undefined,
 	};
+}
+
+function telegramConfig(env: Variables): TelegramConfig | undefined {
+	const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: username } = env;
+	return token && username ? { token, username } : undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -82,5 +109,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
 		cookieSecure: result.data.COOKIE_SECURE,
 		trustProxy: result.data.TRUST_PROXY,
 		smtp: smtpConfig(result.data),
+		telegram: telegramConfig(result.data),
 	};
 }

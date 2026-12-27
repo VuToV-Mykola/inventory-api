@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their email address, and administrators register them, correct their contacts and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their contacts, and administrators register them, correct their contacts and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -41,12 +41,12 @@ Use the same command to create another administrator when nobody can sign in.
 
 ## Authentication
 
-| Endpoint              | Access    | Success                               |
-| --------------------- | --------- | ------------------------------------- |
-| `POST /auth/login`    | public    | 200, current employee, session cookie |
-| `GET /auth/me`        | signed in | 200, current employee                 |
-| `POST /auth/logout`   | signed in | 204, cookie cleared                   |
-| `POST /auth/password` | signed in | 204                                   |
+| Endpoint              | Access             | Success                               |
+| --------------------- | ------------------ | ------------------------------------- |
+| `POST /auth/login`    | public             | 200, current employee, session cookie |
+| `GET /auth/me`        | signed in          | 200, current employee                 |
+| `POST /auth/logout`   | signed in          | 204, cookie cleared                   |
+| `POST /auth/password` | confirmed contacts | 204                                   |
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
@@ -56,6 +56,12 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
+### Access before contact confirmation
+
+An employee registered over the API has access only after confirming both contacts. Until then they can use `GET /auth/me`, `POST /auth/logout` and the [contact confirmation](#contact-confirmation) endpoints. Every other address that is not public responds 403 with `Confirm your email and phone number first`, including addresses that do not exist. A missing role has a different message. Access opens without a new sign-in, and is limited again when an administrator changes a contact.
+
+An administrator created with `npm run admin:create` is not limited. New routers get this check when they are added below `requireConfirmedContacts`.
+
 ## Contact confirmation
 
 | Endpoint                               | Access    | Success               |
@@ -63,13 +69,15 @@ Every address except `GET /health` and `POST /auth/login` responds 401 without a
 | `POST /auth/contacts/:contact/code`    | signed in | 202, code sent        |
 | `POST /auth/contacts/:contact/confirm` | signed in | 200, current employee |
 
-`:contact` is `email` or `phone`; any other value responds 404. Phone codes are not available yet and respond 503.
+`:contact` is `email` or `phone`; any other value responds 404. The email code arrives by email, and the phone code arrives in Telegram.
 
 The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 in any 60 minutes for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
 
+A Telegram bot cannot write to a phone number first. Before the first phone code, the employee opens the bot and shares their number with its button. Until then the first endpoint responds 409, and the message contains the address of the bot. This response does not count towards the limits. The number shared in Telegram must be the one in the employee's record, so a changed phone number must be shared again.
+
 The second endpoint takes JSON with `code`, a string of 6 digits. A code works once, for 10 minutes, and only for the contact value it was sent to. A new request replaces it, and 5 failed attempts delete it. Every unusable code responds 400 with the same message.
 
-To set up the email service, see [Service setup](docs/service-setup.md).
+To set up the email service and the Telegram bot, see [Service setup](docs/service-setup.md).
 
 ## Employees
 
@@ -93,20 +101,22 @@ A role that does not allow the action responds 403.
 
 ## Configuration
 
-All variables are optional, but the SMTP variables only together, see below. To change them, copy `.env.example` to `.env`.
+All variables are optional, but the SMTP and Telegram variables only together, see below. To change them, copy `.env.example` to `.env`.
 
-| Variable        | Default               | Meaning                                                        |
-| --------------- | --------------------- | -------------------------------------------------------------- |
-| `PORT`          | `3000`                | HTTP port                                                      |
-| `DATABASE_PATH` | `./data/inventory.db` | SQLite database file                                           |
-| `LOG_LEVEL`     | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
-| `COOKIE_SECURE` | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
-| `TRUST_PROXY`   | `0`                   | Number of reverse proxies in front of the API                  |
-| `SMTP_HOST`     | none                  | Email server                                                   |
-| `SMTP_PORT`     | none                  | Port of the email server, usually `587` or `465`               |
-| `SMTP_FROM`     | none                  | Sender address                                                 |
-| `SMTP_USER`     | none                  | User name for the email server                                 |
-| `SMTP_PASSWORD` | none                  | Password for the email server                                  |
+| Variable                | Default               | Meaning                                                        |
+| ----------------------- | --------------------- | -------------------------------------------------------------- |
+| `PORT`                  | `3000`                | HTTP port                                                      |
+| `DATABASE_PATH`         | `./data/inventory.db` | SQLite database file                                           |
+| `LOG_LEVEL`             | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `COOKIE_SECURE`         | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
+| `TRUST_PROXY`           | `0`                   | Number of reverse proxies in front of the API                  |
+| `SMTP_HOST`             | none                  | Email server                                                   |
+| `SMTP_PORT`             | none                  | Port of the email server, usually `587` or `465`               |
+| `SMTP_FROM`             | none                  | Sender address                                                 |
+| `SMTP_USER`             | none                  | User name for the email server                                 |
+| `SMTP_PASSWORD`         | none                  | Password for the email server                                  |
+| `TELEGRAM_BOT_TOKEN`    | none                  | Token of the Telegram bot                                      |
+| `TELEGRAM_BOT_USERNAME` | none                  | Username of the Telegram bot, without `@`                      |
 
 With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
 
@@ -115,7 +125,7 @@ With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, a
 - If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
 - If the value is too high, a client can forge its address and avoid the limits.
 
-Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
+Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 
@@ -147,7 +157,7 @@ src/
   app.ts        builds the Express application
   server.ts     starts and stops the server
   features/     one folder per domain
-  shared/       code used by all domains: config, database, email, HTTP errors
+  shared/       code used by all domains: config, database, email, Telegram, HTTP errors
 drizzle/        generated migrations
 ```
 

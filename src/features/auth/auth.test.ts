@@ -4,6 +4,7 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
 import type { DatabaseConnection } from "../../shared/db/database.js";
+import { startContactServices } from "../../shared/testing/contact-services.js";
 import {
 	administrator,
 	createTestDatabase,
@@ -584,14 +585,23 @@ describe("password change", () => {
 		});
 
 		test("does not affect a colleague with the same IP address", async () => {
+			const services = await startContactServices(connection.db);
+			app = createApp({
+				db: connection.db,
+				logger: silentLogger,
+				...services.senders,
+			});
 			const cookie = sessionCookie(await signIn("olena-koval"));
 			await registerPetro(cookie);
 			await failChanges(cookie, 10);
+			const colleague = sessionCookie(await signIn("petro"));
+			await services.confirmContacts(app, colleague);
 
-			const response = await changePassword(
-				sessionCookie(await signIn("petro")),
-				{ currentPassword: password, newPassword },
-			);
+			const response = await changePassword(colleague, {
+				currentPassword: password,
+				newPassword,
+			});
+			await services.close();
 
 			expect(response.status).toBe(204);
 		});

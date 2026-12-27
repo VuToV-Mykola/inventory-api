@@ -73,9 +73,8 @@ export function createLoginRouter({
 
 export function createAuthRouter({
 	db,
-	logger,
 	cookieSecure,
-}: AuthDependencies) {
+}: Pick<AuthDependencies, "db" | "cookieSecure">) {
 	const router = Router();
 
 	router.get("/auth/me", (_req, res) => {
@@ -87,6 +86,16 @@ export function createAuthRouter({
 		res.clearCookie(sessionCookieName, cookieOptions(cookieSecure));
 		res.status(204).end();
 	});
+
+	return router;
+}
+
+// Окремо від решти: потребує підтверджених контактів
+export function createPasswordRouter({
+	db,
+	logger,
+}: Pick<AuthDependencies, "db" | "logger">) {
+	const router = Router();
 
 	router.post(
 		"/auth/password",

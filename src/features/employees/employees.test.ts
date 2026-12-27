@@ -4,6 +4,7 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
 import type { DatabaseConnection } from "../../shared/db/database.js";
+import { startContactServices } from "../../shared/testing/contact-services.js";
 import {
 	administrator,
 	createTestDatabase,
@@ -15,18 +16,25 @@ import {
 import { employees } from "./schema.js";
 
 let connection: DatabaseConnection;
+let services: Awaited<ReturnType<typeof startContactServices>>;
 let app: ReturnType<typeof createApp>;
 let administratorCookie: string;
 
 beforeEach(async () => {
 	connection = await createTestDatabase("employees");
-	app = createApp({ db: connection.db, logger: silentLogger });
+	services = await startContactServices(connection.db);
+	app = createApp({
+		db: connection.db,
+		logger: silentLogger,
+		...services.senders,
+	});
 	administratorCookie = await signIn("olena-koval");
 });
 
-afterEach(() => {
+afterEach(async () => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
+	await services.close();
 	connection.close();
 });
 
@@ -36,6 +44,13 @@ async function signIn(login: string) {
 		.send({ login, password });
 	expect(response.status).toBe(200);
 	return sessionCookie(response);
+}
+
+// Без підтверджених контактів працівник не має доступу до більшості адрес
+async function signInConfirmed(login: string) {
+	const cookie = await signIn(login);
+	await services.confirmContacts(app, cookie);
+	return cookie;
 }
 
 const petro = {
@@ -150,17 +165,18 @@ describe("registration", () => {
 		});
 	});
 
-	// Дивимося в базу: до тікета 08 звільнення від підтвердження в API не видно
 	test("does not exempt the employee from contact confirmation", async () => {
-		const response = await register({ ...petro, confirmationExempt: true });
+		const response = await register({
+			...petro,
+			role: "administrator",
+			confirmationExempt: true,
+		});
 
 		expect(response.status).toBe(201);
-		const saved = connection.db
-			.select()
-			.from(employees)
-			.where(eq(employees.id, response.body.id))
-			.get();
-		expect(saved?.confirmationExempt).toBe(false);
+		const list = await request(app)
+			.get("/employees")
+			.set("Cookie", await signIn("petro.bondar"));
+		expect(list.status).toBe(403);
 	});
 
 	test("names every taken field", async () => {
@@ -208,7 +224,10 @@ describe("registration", () => {
 		async (role) => {
 			await register({ ...petro, role });
 
-			const response = await register(maria, await signIn("petro.bondar"));
+			const response = await register(
+				maria,
+				await signInConfirmed("petro.bondar"),
+			);
 
 			expect(response.status).toBe(403);
 			expect(response.body).toEqual({
@@ -251,14 +270,9 @@ describe("employee list", () => {
 		});
 	});
 
-	// Email підтверджуємо напряму: поштового сервера в цих тестах немає
 	test("shows confirmed contacts and deactivated employees", async () => {
 		await register(petro);
-		connection.db
-			.update(employees)
-			.set({ emailConfirmedAt: new Date() })
-			.where(eq(employees.username, "petro.bondar"))
-			.run();
+		await services.confirmEmail(app, await signIn("petro.bondar"));
 		await changeAccess("deactivate", 2);
 
 		const response = await list();
@@ -320,7 +334,7 @@ describe("employee list", () => {
 	])("responds to the role %s with %i", async (role, status) => {
 		await register({ ...petro, role });
 
-		const response = await list("", await signIn("petro.bondar"));
+		const response = await list("", await signInConfirmed("petro.bondar"));
 
 		expect(response.status).toBe(status);
 	});
@@ -394,7 +408,7 @@ describe("deactivation", () => {
 
 		beforeEach(async () => {
 			await register({ ...petro, role: "administrator" });
-			otherCookie = await signIn("petro.bondar");
+			otherCookie = await signInConfirmed("petro.bondar");
 		});
 
 		test("leaves one of them active when it is simultaneous", async () => {
@@ -481,14 +495,9 @@ describe("activation", () => {
 		expect((await currentEmployee(newCookie)).status).toBe(200);
 	});
 
-	// Контакти підтверджуємо напряму: телефон через API ще не підтвердити
 	test("keeps contacts confirmed", async () => {
 		await register(petro);
-		connection.db
-			.update(employees)
-			.set({ emailConfirmedAt: new Date(), phoneConfirmedAt: new Date() })
-			.where(eq(employees.id, 2))
-			.run();
+		await signInConfirmed("petro.bondar");
 		await changeAccess("deactivate", 2);
 
 		const response = await changeAccess("activate", 2);
@@ -502,7 +511,7 @@ describe("activation", () => {
 
 	test("does not let an administrator undo their own deactivation", async () => {
 		await register({ ...petro, role: "administrator" });
-		const otherCookie = await signIn("petro.bondar");
+		const otherCookie = await signInConfirmed("petro.bondar");
 		deactivateAdministratorBeforeTransaction();
 
 		const response = await changeAccess("activate", administrator.id);
@@ -545,7 +554,7 @@ describe.each(["deactivate", "activate"] as const)(
 				const response = await changeAccess(
 					action,
 					administrator.id,
-					await signIn("petro.bondar"),
+					await signInConfirmed("petro.bondar"),
 				);
 
 				expect(response.status).toBe(403);
@@ -575,14 +584,9 @@ describe("contact correction", () => {
 		phoneConfirmed: true,
 	};
 
-	// Контакти підтверджуємо напряму: телефон через API ще не підтвердити
 	beforeEach(async () => {
 		await register(petro);
-		connection.db
-			.update(employees)
-			.set({ emailConfirmedAt: new Date(), phoneConfirmedAt: new Date() })
-			.where(eq(employees.id, 2))
-			.run();
+		await signInConfirmed("petro.bondar");
 	});
 
 	test.each([
@@ -765,7 +769,7 @@ describe("contact correction", () => {
 			const response = await changeContacts(
 				2,
 				{ email: "new@example.com" },
-				await signIn("maria"),
+				await signInConfirmed("maria"),
 			);
 
 			expect(response.status).toBe(403);

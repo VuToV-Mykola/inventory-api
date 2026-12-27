@@ -1,6 +1,6 @@
 # Service setup
 
-The API sends confirmation codes through an external email service. This guide sets it up from the beginning. The API also starts without it, but then employees cannot confirm their email address.
+The API sends confirmation codes by email and through a Telegram bot. This guide sets up both from the beginning. The API also starts without them, but then employees cannot confirm their contacts, and those registered over the API have no access to the rest of it.
 
 Keep real credentials only in the local `.env` file or in the secret storage of the server. Do not commit them, and do not send them in messages.
 
@@ -80,11 +80,85 @@ After a 502, find `Confirmation code was not sent` in the log. The `reason` fiel
 
 Sources: [2-Step Verification](https://support.google.com/accounts/answer/185839), [app passwords](https://support.google.com/accounts/answer/185833), [Gmail server settings](https://support.google.com/mail/answer/7104828), [sending limits](https://support.google.com/mail/answer/22839), [SMTP errors](https://knowledge.workspace.google.com/admin/support/troubleshooting/gmail-smtp-errors-and-codes).
 
+## Telegram
+
+Phone codes are sent by a Telegram bot of your own. Telegram does not charge for bots. The steps were checked against the Telegram documentation on 27 December 2026.
+
+Every employee needs a Telegram account on the phone number that is in their record. A bot cannot write to a phone number first, so each employee opens the bot once and shares their number.
+
+### Create the bot
+
+1. Open a chat with [@BotFather](https://t.me/BotFather) in Telegram.
+2. Send `/newbot` and follow the steps. Choose a name that employees will recognize, and a username. The username has 5 to 32 Latin letters, digits and underscores, and ends in `bot`.
+3. Copy the token that BotFather sends. It looks like `110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`.
+
+Treat the token like a password: whoever has it controls the bot. If it leaks, send `/token` to BotFather to generate a new one.
+
+### Configure the bot
+
+1. Set both variables in `.env`. The username has no `@`:
+
+   ```sh
+   TELEGRAM_BOT_TOKEN=your-bot-token
+   TELEGRAM_BOT_USERNAME=your_shop_bot
+   ```
+
+2. Restart the server. The warning `Telegram is not configured` must be gone from the log.
+3. Open the bot and send `/start`. It must answer with the button **Share my phone number**.
+
+Use a separate bot for each environment, because only one server can receive the messages of a bot. The server must be able to open HTTPS connections to `api.telegram.org`. It does not need a public address.
+
+### What an employee does
+
+1. Open `https://t.me/` followed by the username of the bot, and press **Start**.
+2. Press **Share my phone number** and agree. The bot answers that the number is linked.
+3. Request the phone code in the API and enter the code from the chat.
+
+The bot accepts only the employee's own number, not a contact from the address book. After an administrator changes the phone number, the employee shares the new one from the Telegram account that uses it.
+
+### Find out why a Telegram code did not arrive
+
+Look at the response to `POST /auth/contacts/phone/code` first:
+
+| Response | Meaning                                                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| 202      | Telegram accepted the message. Check the chat with the bot in the account that shared the number last. |
+| 409      | The phone number is already confirmed, or was not shared with the bot yet. The message says which.     |
+| 429      | Too many requests: 1 per minute and 5 per hour. Wait for the time in the `Retry-After` header.         |
+| 502      | Telegram refused the message or did not answer in time. The log has the cause.                         |
+| 503      | The bot is not configured.                                                                             |
+
+If the employee shared the number but the message still asks for it, compare the phone number in their record with the number of their Telegram account.
+
+After a 502, find `Confirmation code was not sent` in the log. If the bot does not answer at all, find `Telegram messages were not received`. The Telegram documentation does not list the errors, so the codes below are the usual ones, not confirmed by it:
+
+| In the log                             | What to do                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `401`                                  | The token is wrong or was replaced. Check `TELEGRAM_BOT_TOKEN`.                                                  |
+| `403`                                  | The employee blocked the bot. They unblock it and request a new code.                                            |
+| `409`                                  | Another server uses the same bot, or the bot has a webhook. Stop the other server, or call `deleteWebhook` once. |
+| `429`                                  | Too many messages in a short time. Try again later.                                                              |
+| `ENOTFOUND`, `ECONNREFUSED`, `timeout` | Check whether the network or the hosting blocks `api.telegram.org`.                                              |
+
+Sources: [introduction to bots](https://core.telegram.org/bots), [BotFather](https://core.telegram.org/bots/features#botfather), [Bot API](https://core.telegram.org/bots/api), [bots FAQ](https://core.telegram.org/bots/faq).
+
 ## Live check
 
-Automated tests do not contact the real service. After the setup, check it once in each environment:
+Automated tests do not contact the real services. After the setup, a person checks them once in each environment.
+
+The first administrator:
 
 1. Sign in as the first administrator.
 2. Request a code with `POST /auth/contacts/email/code`: 202, and a real email arrives.
 3. Send the code to `POST /auth/contacts/email/confirm`: 200, and `emailConfirmed` is `true`.
-4. Record the date, the environment and the result in the ticket.
+4. Share the phone number with the bot, then request a code with `POST /auth/contacts/phone/code`: 202, and a real Telegram message arrives.
+5. Send the code to `POST /auth/contacts/phone/confirm`: 200, and `phoneConfirmed` is `true`.
+
+A registered employee, whose email address and phone number differ from the administrator's:
+
+1. Register a real employee with the role `manager` and sign in as them.
+2. Request `GET /employees`: 403 about unconfirmed contacts.
+3. Confirm the email and request the list again: still 403.
+4. Confirm the phone number and request the list again: 200.
+
+Record the date, the environment and the result in the ticket.
