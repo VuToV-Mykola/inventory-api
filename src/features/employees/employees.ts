@@ -1,14 +1,18 @@
 import Sqlite from "better-sqlite3";
 import { and, asc, count, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
-import { endAllSessions } from "../auth/sessions.js";
+import {
+	endAllSessions,
+	endOtherSessions,
+	findSessionEmployee,
+} from "../auth/sessions.js";
 import {
 	type EmployeeInput,
 	employeeInputSchema,
 	normalizeLogin,
 	type Registration,
 } from "./employee-input.js";
-import { hashPassword } from "./password.js";
+import { hashPassword, verifyPassword } from "./password.js";
 import { type Employee, employees } from "./schema.js";
 
 async function createEmployee(
@@ -168,6 +172,44 @@ export function activateEmployee(
 			if (!employee) return { ok: false, reason: "unknown employee" } as const;
 			return { ok: true, employee } as const;
 		},
+		{ behavior: "immediate" },
+	);
+}
+
+interface PasswordChange {
+	// Працівник, прочитаний до перевірки пароля
+	employee: Employee;
+	sessionToken: string;
+	currentPassword: string;
+	newPassword: string;
+}
+
+export async function changePassword(
+	db: Database,
+	{ employee, sessionToken, currentPassword, newPassword }: PasswordChange,
+) {
+	if (!(await verifyPassword(employee.passwordHash, currentPassword))) {
+		return { ok: false, reason: "wrong password" } as const;
+	}
+	const passwordHash = await hashPassword(newPassword);
+
+	return db.transaction(
+		(tx) => {
+			// Хешування асинхронне: за цей час сесія могла завершитися, а пароль змінитися
+			const current = findSessionEmployee(tx, sessionToken);
+			if (!current) return { ok: false, reason: "session ended" } as const;
+			if (current.passwordHash !== employee.passwordHash) {
+				return { ok: false, reason: "password already changed" } as const;
+			}
+
+			tx.update(employees)
+				.set({ passwordHash })
+				.where(eq(employees.id, employee.id))
+				.run();
+			endOtherSessions(tx, employee.id, sessionToken);
+			return { ok: true } as const;
+		},
+		// Блокує запис від початку, а не після читання працівника
 		{ behavior: "immediate" },
 	);
 }

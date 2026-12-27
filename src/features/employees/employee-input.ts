@@ -62,6 +62,19 @@ export const registrationSchema = employeeInputSchema.extend({
 	),
 });
 
+export const passwordChangeSchema = z
+	.object({
+		currentPassword: z.string("Required").min(1, "Required"),
+		newPassword: employeeInputSchema.shape.password,
+	})
+	.refine(
+		({ currentPassword, newPassword }) => newPassword !== currentPassword,
+		{
+			path: ["newPassword"],
+			message: "Must differ from the current password",
+		},
+	);
+
 export type EmployeeInput = z.input<typeof employeeInputSchema>;
 
 // Дані, які вже пройшли перевірку і нормалізацію

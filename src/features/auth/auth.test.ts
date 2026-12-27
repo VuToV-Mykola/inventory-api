@@ -385,6 +385,259 @@ describe("session", () => {
 	);
 });
 
+describe("password change", () => {
+	const newPassword = "a brand new passphrase";
+
+	function changePassword(cookie: string, body: object) {
+		return request(app).post("/auth/password").set("Cookie", cookie).send(body);
+	}
+
+	async function registerPetro(cookie: string) {
+		const response = await request(app)
+			.post("/employees")
+			.set("Cookie", cookie)
+			.send({
+				firstName: "Petro",
+				lastName: "Bondar",
+				username: "petro",
+				email: "petro@example.com",
+				phone: "+380501112233",
+				role: "worker",
+				password,
+			});
+		expect(response.status).toBe(201);
+	}
+
+	test("replaces the password and ends only the other sessions of the employee", async () => {
+		const current = sessionCookie(await signIn("olena-koval"));
+		const other = sessionCookie(await signIn("olena-koval"));
+		await registerPetro(current);
+		const colleague = sessionCookie(await signIn("petro"));
+
+		const response = await changePassword(current, {
+			currentPassword: password,
+			newPassword,
+		});
+
+		expect(response.status).toBe(204);
+		expect((await get("/auth/me", current)).status).toBe(200);
+		expect((await get("/auth/me", other)).status).toBe(401);
+		expect((await get("/auth/me", colleague)).status).toBe(200);
+		expect((await signIn("olena-koval")).status).toBe(401);
+		expect((await signIn("olena-koval", newPassword)).status).toBe(200);
+		expect((await signIn("petro")).status).toBe(200);
+	});
+
+	test("refuses a wrong current password and changes nothing", async () => {
+		const current = sessionCookie(await signIn("olena-koval"));
+		const other = sessionCookie(await signIn("olena-koval"));
+
+		const response = await changePassword(current, {
+			currentPassword: "wrong password",
+			newPassword,
+		});
+
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			error: {
+				message: "Invalid request",
+				fields: { currentPassword: "Incorrect password" },
+			},
+		});
+		expect((await get("/auth/me", other)).status).toBe(200);
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("names the missing fields", async () => {
+		const cookie = sessionCookie(await signIn("olena-koval"));
+
+		const response = await request(app)
+			.post("/auth/password")
+			.set("Cookie", cookie);
+
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			error: {
+				message: "Invalid request",
+				fields: { currentPassword: "Required", newPassword: "Required" },
+			},
+		});
+	});
+
+	test.each([
+		["shorter than 12 characters", "a".repeat(11)],
+		["longer than 128 characters", "a".repeat(129)],
+		["equal to the current one", password],
+	])("refuses a new password that is %s", async (_name, invalidPassword) => {
+		const cookie = sessionCookie(await signIn("olena-koval"));
+
+		const response = await changePassword(cookie, {
+			currentPassword: password,
+			newPassword: invalidPassword,
+		});
+
+		expect(response.status).toBe(400);
+		expect(Object.keys(response.body.error.fields)).toEqual(["newPassword"]);
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	// Хешування асинхронне: action виконується, коли пароль уже перевірено, але ще не змінено
+	function duringHashing(action: () => unknown) {
+		const hash = argon2.hash;
+		vi.spyOn(argon2, "hash").mockImplementationOnce(async (...args) => {
+			await action();
+			return hash(...args);
+		});
+	}
+
+	test("prevents a session for a sign-in with the old password that is in progress", async () => {
+		const cookie = sessionCookie(await signIn("olena-koval"));
+		const verify = argon2.verify;
+		vi.spyOn(argon2, "verify").mockImplementationOnce(async (...args) => {
+			const matches = await verify(...args);
+			const change = await changePassword(cookie, {
+				currentPassword: password,
+				newPassword,
+			});
+			expect(change.status).toBe(204);
+			return matches;
+		});
+
+		const response = await signIn("olena-koval");
+
+		expect(response.status).toBe(401);
+		expect(response.get("Set-Cookie")).toBeUndefined();
+	});
+
+	test("changes nothing when its session ends during it", async () => {
+		const cookie = sessionCookie(await signIn("olena-koval"));
+		duringHashing(async () => {
+			await request(app).post("/auth/logout").set("Cookie", cookie);
+		});
+
+		const response = await changePassword(cookie, {
+			currentPassword: password,
+			newPassword,
+		});
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("does not replace a password that was changed during it", async () => {
+		const cookie = sessionCookie(await signIn("olena-koval"));
+		duringHashing(async () => {
+			const first = await changePassword(cookie, {
+				currentPassword: password,
+				newPassword,
+			});
+			expect(first.status).toBe(204);
+		});
+
+		const response = await changePassword(cookie, {
+			currentPassword: password,
+			newPassword: "another new passphrase",
+		});
+
+		expect(response.status).toBe(400);
+		expect(response.body.error.fields).toEqual({
+			currentPassword: "Incorrect password",
+		});
+		expect((await signIn("olena-koval", newPassword)).status).toBe(200);
+	});
+
+	describe("limit", () => {
+		async function failChanges(cookie: string, attempts: number) {
+			for (let attempt = 0; attempt < attempts; attempt += 1) {
+				const response = await changePassword(cookie, {
+					currentPassword: "wrong password",
+					newPassword,
+				});
+				expect(response.status).toBe(400);
+			}
+		}
+
+		test("refuses a change after 10 wrong passwords from any session, for 15 minutes", async () => {
+			setTime("2026-03-01T10:00:00Z");
+			const first = sessionCookie(await signIn("olena-koval"));
+			const second = sessionCookie(await signIn("olena-koval"));
+			await failChanges(first, 5);
+			await failChanges(second, 5);
+			const change = { currentPassword: password, newPassword };
+
+			const response = await changePassword(first, change);
+
+			expect(response.status).toBe(429);
+			expect(response.body).toEqual({
+				error: {
+					message: "Too many failed password change attempts, try again later",
+				},
+			});
+			expect(response.get("Retry-After")).toBe("900");
+			// Ліміти окремі: вхід і поточні сесії працюють далі
+			expect((await get("/auth/me", first)).status).toBe(200);
+			expect((await signIn("olena-koval")).status).toBe(200);
+
+			setTime("2026-03-01T10:15:00Z");
+			expect((await changePassword(first, change)).status).toBe(204);
+		});
+
+		test("does not affect a colleague with the same IP address", async () => {
+			const cookie = sessionCookie(await signIn("olena-koval"));
+			await registerPetro(cookie);
+			await failChanges(cookie, 10);
+
+			const response = await changePassword(
+				sessionCookie(await signIn("petro")),
+				{ currentPassword: password, newPassword },
+			);
+
+			expect(response.status).toBe(204);
+		});
+
+		test("does not count invalid requests and successful changes", async () => {
+			const cookie = sessionCookie(await signIn("olena-koval"));
+			await failChanges(cookie, 9);
+			for (let attempt = 0; attempt < 11; attempt += 1) {
+				const invalid = await changePassword(cookie, {
+					currentPassword: "wrong password",
+					newPassword: "short",
+				});
+				expect(Object.keys(invalid.body.error.fields)).toEqual(["newPassword"]);
+			}
+
+			const changed = await changePassword(cookie, {
+				currentPassword: password,
+				newPassword,
+			});
+			expect(changed.status).toBe(204);
+			await failChanges(cookie, 1);
+			const refused = await changePassword(cookie, {
+				currentPassword: newPassword,
+				newPassword: password,
+			});
+			expect(refused.status).toBe(429);
+		});
+
+		test("cannot be avoided with parallel attempts", async () => {
+			const cookie = sessionCookie(await signIn("olena-koval"));
+
+			const responses = await Promise.all(
+				Array.from({ length: 20 }, () =>
+					changePassword(cookie, {
+						currentPassword: "wrong password",
+						newPassword,
+					}),
+				),
+			);
+
+			const checked = responses.filter(({ status }) => status === 400);
+			expect(checked).toHaveLength(10);
+		});
+	});
+});
+
 test("the log contains neither the session token nor the password", async () => {
 	let log = "";
 	app = createApp({
@@ -399,6 +652,14 @@ test("the log contains neither the session token nor the password", async () => 
 		.post("/auth/login")
 		.type("json")
 		.send(`{"password":"${password}"`);
+	const newPassword = "a brand new passphrase";
+	for (const status of [204, 400]) {
+		const change = await request(app)
+			.post("/auth/password")
+			.set("Cookie", cookie)
+			.send({ currentPassword: password, newPassword });
+		expect(change.status).toBe(status);
+	}
 	await request(app).post("/auth/logout").set("Cookie", cookie);
 
 	expect(malformed.status).toBe(400);
@@ -408,4 +669,5 @@ test("the log contains neither the session token nor the password", async () => 
 	expect(log).toContain("/auth/logout");
 	expect(log).not.toContain(token);
 	expect(log).not.toContain(password);
+	expect(log).not.toContain(newPassword);
 });

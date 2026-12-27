@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in and sign out, and administrators register them and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out and change their password, and administrators register them and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -41,15 +41,18 @@ Use the same command to create another administrator when nobody can sign in.
 
 ## Authentication
 
-| Endpoint            | Access    | Success                               |
-| ------------------- | --------- | ------------------------------------- |
-| `POST /auth/login`  | public    | 200, current employee, session cookie |
-| `GET /auth/me`      | signed in | 200, current employee                 |
-| `POST /auth/logout` | signed in | 204, cookie cleared                   |
+| Endpoint              | Access    | Success                               |
+| --------------------- | --------- | ------------------------------------- |
+| `POST /auth/login`    | public    | 200, current employee, session cookie |
+| `GET /auth/me`        | signed in | 200, current employee                 |
+| `POST /auth/logout`   | signed in | 204, cookie cleared                   |
+| `POST /auth/password` | signed in | 204                                   |
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
 Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Above a limit, sign-in responds 429 even with the correct password, and the `Retry-After` header gives the number of seconds to wait. The `RateLimit` and `RateLimit-Policy` headers describe the limits. Only 401 responses count as failed sign-ins. The counters are kept in memory, so a restart clears them.
+
+`POST /auth/password` takes JSON with `currentPassword` and `newPassword`. The new password has 12 to 128 characters and must differ from the current one. The change ends all other sessions of the employee and keeps the one that made it. A wrong current password responds 400 and names the field in `error.fields`. After 10 wrong current passwords of one employee in 15 minutes, the endpoint responds 429 with the same headers as sign-in. This limit is separate from the sign-in limits.
 
 Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 

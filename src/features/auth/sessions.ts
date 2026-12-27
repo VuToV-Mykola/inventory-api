@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, lte } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, ne } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { type Employee, employees } from "../employees/schema.js";
 import { sessions } from "./schema.js";
@@ -50,7 +50,10 @@ export function startSession(db: Database, verified: Employee) {
 	);
 }
 
-export function findSessionEmployee(db: Database, token: string) {
+export function findSessionEmployee(
+	db: Pick<Database, "select">,
+	token: string,
+) {
 	return db
 		.select({ employee: employees })
 		.from(sessions)
@@ -68,6 +71,22 @@ export function findSessionEmployee(db: Database, token: string) {
 export function endSession(db: Database, token: string) {
 	db.delete(sessions)
 		.where(eq(sessions.tokenHash, hashToken(token)))
+		.run();
+}
+
+// Лишає лише сесію з цим токеном
+export function endOtherSessions(
+	db: Pick<Database, "delete">,
+	employeeId: number,
+	token: string,
+) {
+	db.delete(sessions)
+		.where(
+			and(
+				eq(sessions.employeeId, employeeId),
+				ne(sessions.tokenHash, hashToken(token)),
+			),
+		)
 		.run();
 }
 

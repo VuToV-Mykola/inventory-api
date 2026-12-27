@@ -2,7 +2,10 @@ import { json, type Request, type RequestHandler } from "express";
 import { ipKeyGenerator, type Options, rateLimit } from "express-rate-limit";
 import type { Logger } from "pino";
 import { HttpError } from "../../shared/http/errors.js";
-import { normalizeLogin } from "../employees/employee-input.js";
+import {
+	normalizeLogin,
+	passwordChangeSchema,
+} from "../employees/employee-input.js";
 
 // Обмежувач стоїть до перевірки тіла запиту, тому логіна може не бути
 function requestLogin(req: Request) {
@@ -10,8 +13,28 @@ function requestLogin(req: Request) {
 	return typeof login === "string" ? login : undefined;
 }
 
+interface LimitedAction {
+	// Статус, яким відповідає невдала спроба
+	failureStatus: number;
+	logMessage: string;
+	refusal: string;
+}
+
+const signIn: LimitedAction = {
+	failureStatus: 401,
+	logMessage: "Sign-in refused",
+	refusal: "Too many failed sign-in attempts, try again later",
+};
+
+const passwordChange: LimitedAction = {
+	failureStatus: 400,
+	logMessage: "Password change refused",
+	refusal: "Too many failed password change attempts, try again later",
+};
+
 function limitFailures(
 	logger: Logger,
+	{ failureStatus, logMessage, refusal }: LimitedAction,
 	reason: string,
 	options: Pick<Options, "limit"> &
 		Partial<Pick<Options, "skip" | "keyGenerator">>,
@@ -21,16 +44,13 @@ function limitFailures(
 		standardHeaders: "draft-8",
 		legacyHeaders: false,
 		logger,
-		// Спробу враховано одразу, а після відповіді знято, якщо це не 401.
+		// Спробу враховано одразу, а після відповіді знято, якщо її статус не failureStatus.
 		// Тому паралельні запити не обходять ліміт, а відповіді 429 не рахуються
 		skipSuccessfulRequests: true,
-		requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+		requestWasSuccessful: (_req, res) => res.statusCode !== failureStatus,
 		handler: () => {
-			logger.warn({ reason }, "Sign-in refused");
-			throw new HttpError(
-				429,
-				"Too many failed sign-in attempts, try again later",
-			);
+			logger.warn({ reason }, logMessage);
+			throw new HttpError(429, refusal);
 		},
 		...options,
 	});
@@ -40,9 +60,9 @@ function limitFailures(
 // не розбирає тіло і не створює нових лічильників для вигаданих логінів
 export function limitSignIns(logger: Logger): RequestHandler[] {
 	return [
-		limitFailures(logger, "IP address limit", { limit: 100 }),
+		limitFailures(logger, signIn, "IP address limit", { limit: 100 }),
 		json(),
-		limitFailures(logger, "login limit", {
+		limitFailures(logger, signIn, "login limit", {
 			limit: 10,
 			skip: (req) => !requestLogin(req),
 			// ipKeyGenerator зводить IPv6 до підмережі /56: адресу в ній легко змінити
@@ -50,4 +70,15 @@ export function limitSignIns(logger: Logger): RequestHandler[] {
 				`${ipKeyGenerator(req.ip ?? "")} ${normalizeLogin(requestLogin(req) ?? "")}`,
 		}),
 	];
+}
+
+// Інакше той, хто має чужу відкриту сесію, міг би підбирати пароль без обмежень.
+// Стоїть після requireSession і розбору тіла
+export function limitPasswordChanges(logger: Logger): RequestHandler {
+	return limitFailures(logger, passwordChange, "employee limit", {
+		limit: 10,
+		// Після цього 400 означає лише неправильний поточний пароль
+		skip: (req) => !passwordChangeSchema.safeParse(req.body).success,
+		keyGenerator: (_req, res) => String(res.locals.employee.id),
+	});
 }

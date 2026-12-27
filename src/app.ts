@@ -41,7 +41,7 @@ export function createApp({
 
 	// Усе, що підключено нижче, потребує сесії, навіть невідомі адреси
 	app.use(requireSession(db));
-	app.use(createAuthRouter(db, cookieSecure));
+	app.use(createAuthRouter({ db, logger, cookieSecure }));
 	app.use(createEmployeesRouter(db));
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));

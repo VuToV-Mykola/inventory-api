@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { type CookieOptions, Router } from "express";
+import { type CookieOptions, json, Router } from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
+import { passwordChangeSchema } from "../employees/employee-input.js";
 import {
+	changePassword,
 	findEmployeeByLogin,
 	toEmployeeResponse,
 } from "../employees/employees.js";
 import { hashPassword, verifyPassword } from "../employees/password.js";
 import { sessionCookieName } from "./session-check.js";
 import { endSession, startSession } from "./sessions.js";
-import { limitSignIns } from "./sign-in-limits.js";
+import { limitPasswordChanges, limitSignIns } from "./sign-in-limits.js";
 
 const required = z.string("Required").min(1, "Required");
 const loginSchema = z.object({ login: required, password: required });
@@ -20,7 +22,7 @@ function cookieOptions(secure: boolean): CookieOptions {
 	return { httpOnly: true, sameSite: "lax", path: "/", secure };
 }
 
-interface LoginDependencies {
+interface AuthDependencies {
 	db: Database;
 	logger: Logger;
 	cookieSecure: boolean;
@@ -31,7 +33,7 @@ export function createLoginRouter({
 	db,
 	logger,
 	cookieSecure,
-}: LoginDependencies) {
+}: AuthDependencies) {
 	const router = Router();
 	// Для невідомого логіну перевіряємо цей хеш: час відповіді не видає різниці
 	const dummyHash = hashPassword(randomUUID());
@@ -69,7 +71,11 @@ export function createLoginRouter({
 	return router;
 }
 
-export function createAuthRouter(db: Database, cookieSecure: boolean) {
+export function createAuthRouter({
+	db,
+	logger,
+	cookieSecure,
+}: AuthDependencies) {
 	const router = Router();
 
 	router.get("/auth/me", (_req, res) => {
@@ -81,6 +87,32 @@ export function createAuthRouter(db: Database, cookieSecure: boolean) {
 		res.clearCookie(sessionCookieName, cookieOptions(cookieSecure));
 		res.status(204).end();
 	});
+
+	router.post(
+		"/auth/password",
+		json(),
+		limitPasswordChanges(logger),
+		async (req, res) => {
+			const body = passwordChangeSchema.safeParse(req.body ?? {});
+			if (!body.success) throw invalidRequest(body.error);
+
+			const change = await changePassword(db, {
+				employee: res.locals.employee,
+				sessionToken: res.locals.sessionToken,
+				...body.data,
+			});
+			if (!change.ok) {
+				if (change.reason === "session ended") {
+					throw new HttpError(401, "Unauthorized");
+				}
+				// Пароль, змінений паралельним запитом, теж уже не поточний
+				throw new HttpError(400, "Invalid request", {
+					currentPassword: "Incorrect password",
+				});
+			}
+			res.status(204).end();
+		},
+	);
 
 	return router;
 }
