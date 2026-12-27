@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Registration and employee list)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `.scratch/employee-auth/spec.md`
 
