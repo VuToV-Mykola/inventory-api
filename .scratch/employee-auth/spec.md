@@ -166,6 +166,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - The deactivation transaction also checks that the acting administrator is still active and responds 401 otherwise. Without this check, two administrators who deactivate each other at the same moment could leave the shop with no active administrator.
 - Activation clears the deactivation time and does not restore sessions. Confirmed contacts stay confirmed.
 - The activation transaction makes the same check of the acting administrator. Without it, an administrator whose request was already in progress when they were deactivated could activate themselves again.
+- Registration and contact correction make the same check in the transaction that writes the change. Registration hashes the password first, which leaves enough time for a deactivation. Without the check, a deactivated administrator could register another administrator and regain access.
 
 ### Contact confirmation
 
@@ -268,6 +269,7 @@ One ticket per item, in the `issues` folder next to this spec:
 - **07: Contact correction.** Blocked by 06.
 - **08: Phone confirmation and access limit.** Blocked by 07.
 - **09: Password reset.** Blocked by 02, 05, 07.
+- **10: Registration by a deactivated administrator.** Blocked by 04.
 
 Contact correction comes before the access limit, so that an employee with a mistyped contact is never locked out without a remedy.
 
@@ -312,6 +314,7 @@ Behavior that must be covered:
 - A session stops working after sign-out, seven days, deactivation, a password change in another session, and a password reset.
 - An activated employee can sign in again, but the old cookie stays invalid.
 - Two administrators who deactivate each other at the same time: one of them stays active.
+- An administrator who is deactivated while their request is in progress cannot activate or register an employee, or correct a contact: the response is 401 and nothing changes.
 - Limits: the eleventh failed attempt responds 429, and another employee on the same IP address can still sign in.
 - Confirmation: an employee with an unconfirmed contact is refused everywhere except the listed endpoints; access opens only after both contacts are confirmed; the command's administrator starts unconfirmed, is not limited, and can confirm both contacts.
 - Codes: single use, expiry, replacement by a newer code, deletion after five failed attempts, request limits, 502 when the service refuses the message, 503 without configuration.

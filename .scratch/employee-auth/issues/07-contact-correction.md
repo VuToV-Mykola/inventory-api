@@ -16,6 +16,7 @@
 - [ ] A value equal to the current one, after normalization, changes nothing and keeps the confirmation.
 - [ ] A contact that belongs to another employee responds 409 and names the field. An unknown employee responds 404.
 - [ ] The employee's sessions keep working. The employee can sign in with the new contact and not with the old one.
+- [ ] When the administrator is deactivated while the request is in progress, the response is 401 and nothing changes. The check is in the same transaction as the change.
 - [ ] Managers and workers receive 403.
 - [ ] Lint, type check, tests and build pass.
 
