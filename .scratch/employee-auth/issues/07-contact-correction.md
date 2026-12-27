@@ -4,21 +4,21 @@
 
 **Blocked by:** 06 (Email confirmation)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `.scratch/employee-auth/spec.md`
 
 ## Acceptance criteria
 
-- [ ] An administrator can change the email, the phone number, or both. The same validation applies as at registration.
-- [ ] A changed contact becomes unconfirmed. The other contact keeps its state.
-- [ ] A changed email deletes the code sent to the old address. That code does not confirm the new address.
-- [ ] A value equal to the current one, after normalization, changes nothing and keeps the confirmation.
-- [ ] A contact that belongs to another employee responds 409 and names the field. An unknown employee responds 404.
-- [ ] The employee's sessions keep working. The employee can sign in with the new contact and not with the old one.
-- [ ] When the administrator is deactivated while the request is in progress, the response is 401 and nothing changes. The check is in the same transaction as the change.
-- [ ] Managers and workers receive 403.
-- [ ] Lint, type check, tests and build pass.
+- [x] An administrator can change the email, the phone number, or both. The same validation applies as at registration.
+- [x] A changed contact becomes unconfirmed. The other contact keeps its state.
+- [x] A changed email deletes the code sent to the old address. That code does not confirm the new address.
+- [x] A value equal to the current one, after normalization, changes nothing and keeps the confirmation.
+- [x] A contact that belongs to another employee responds 409 and names the field. An unknown employee responds 404.
+- [x] The employee's sessions keep working. The employee can sign in with the new contact and not with the old one.
+- [x] When the administrator is deactivated while the request is in progress, the response is 401 and nothing changes. The check is in the same transaction as the change.
+- [x] Managers and workers receive 403.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 
