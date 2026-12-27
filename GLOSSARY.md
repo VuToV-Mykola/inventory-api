@@ -11,18 +11,26 @@ A person whom the shop has on record as working, or having worked, for it. Every
 _Avoid_: User, account, member
 
 **Administrator**:
-An employee who registers other employees, controls their access and keeps the list of products. An administrator does not record movements.
+An employee who registers other employees, corrects their data, changes their roles, controls their access and keeps the list of products. Only an administrator does this work with employees. An administrator does not record movements.
 _Avoid_: Admin user, superuser, owner
 
 **Manager**:
-An employee who oversees the shop's employees and can see who they are, but does not control their access. A manager also keeps the list of products and records movements.
+An employee who can see who the shop's employees are, but does not register them, change their data or control their access. A manager also keeps the list of products and records movements.
 _Avoid_: Supervisor, administrator
 
 **Worker**:
 An employee who works with the stock: records movements, but does not change the list of products.
 _Avoid_: Warehouse user, staff
 
+**Role change**:
+The replacement of an employee's role by an administrator. It takes effect at once, also in the employee's current sessions. Administrators do not change their own role, so the shop always keeps at least one active administrator.
+_Avoid_: Promotion, demotion, transfer
+
 ### Access
+
+**Username**:
+The unique name that an administrator gives an employee for sign-in. An employee can also sign in with a contact.
+_Avoid_: Login, nickname
 
 **Registration**:
 The addition of a new employee to the record by an administrator. Employees do not register themselves; only the first administrator is added without another administrator.
@@ -49,7 +57,7 @@ An employee's email address or phone number. Each belongs to one employee only.
 _Avoid_: Credentials, contact details
 
 **Contact confirmation**:
-The proof by an employee that a contact belongs to them. An employee has full access only when both contacts are confirmed, except the first administrator, whose access does not depend on it. A contact changed by an administrator must be confirmed again.
+The proof by an employee that a contact belongs to them. An employee of any role needs it only to reset a forgotten password on their own. Registration, access and a password change do not depend on it. A contact changed by an administrator becomes unconfirmed.
 _Avoid_: Verification, validation, activation
 
 ### Stock
