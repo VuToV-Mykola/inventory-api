@@ -43,6 +43,13 @@
       "when": 1798402640445,
       "tag": "0005_organic_mole_man",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798403899141,
+      "tag": "0006_superb_silk_fever",
+      "breakpoints": true
     }
   ]
 }

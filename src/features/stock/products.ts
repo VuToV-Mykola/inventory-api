@@ -1,5 +1,5 @@
 import Sqlite from "better-sqlite3";
-import { and, asc, count, eq, ne } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { isActive } from "../employees/employees.js";
 import { hasMovements, stockLevels } from "./movements.js";
@@ -7,6 +7,7 @@ import {
 	type NewProduct,
 	normalizeText,
 	type ProductChange,
+	type ProductQuery,
 } from "./product-input.js";
 import { type Product, products } from "./schema.js";
 
@@ -59,18 +60,24 @@ function withStock(db: Pick<Database, "select">, found: Product[]) {
 
 export function listProducts(
 	db: Database,
-	{ page, limit }: { page: number; limit: number },
+	{ page, limit, archived }: ProductQuery,
 ) {
+	const matches = archived
+		? isNotNull(products.archivedAt)
+		: isNull(products.archivedAt);
 	const found = db
 		.select()
 		.from(products)
+		.where(matches)
 		.orderBy(asc(products.id))
 		.limit(limit)
 		.offset((page - 1) * limit)
 		.all();
 	return {
 		products: withStock(db, found),
-		total: db.select({ total: count() }).from(products).get()?.total ?? 0,
+		total:
+			db.select({ total: count() }).from(products).where(matches).get()
+				?.total ?? 0,
 	};
 }
 
@@ -149,6 +156,62 @@ export function changeProduct(
 	);
 }
 
+interface ArchiveChange {
+	id: number;
+	employeeId: number;
+}
+
+export function archiveProduct(
+	db: Database,
+	{ id, employeeId }: ArchiveChange,
+) {
+	return db.transaction(
+		(tx) => {
+			if (!isActive(tx, employeeId)) {
+				return { ok: false, reason: "employee is deactivated" } as const;
+			}
+
+			const product = findProduct(tx, id);
+			if (!product) return { ok: false, reason: "unknown product" } as const;
+			// Повторне архівування не змінює часу першого
+			if (product.archivedAt) return { ok: true, product } as const;
+			// Запис уже заблоковано, тому до архівування залишок не зміниться
+			if (product.stock > 0) {
+				return { ok: false, reason: "product in stock" } as const;
+			}
+
+			const archivedAt = new Date();
+			tx.update(products).set({ archivedAt }).where(eq(products.id, id)).run();
+			return { ok: true, product: { ...product, archivedAt } } as const;
+		},
+		// Блокує запис від початку, а не після читання залишку
+		{ behavior: "immediate" },
+	);
+}
+
+export function restoreProduct(
+	db: Database,
+	{ id, employeeId }: ArchiveChange,
+) {
+	return db.transaction(
+		(tx) => {
+			if (!isActive(tx, employeeId)) {
+				return { ok: false, reason: "employee is deactivated" } as const;
+			}
+
+			const product = findProduct(tx, id);
+			if (!product) return { ok: false, reason: "unknown product" } as const;
+
+			tx.update(products)
+				.set({ archivedAt: null })
+				.where(eq(products.id, id))
+				.run();
+			return { ok: true, product: { ...product, archivedAt: null } } as const;
+		},
+		{ behavior: "immediate" },
+	);
+}
+
 // Поля перелічено явно, щоб нормалізована назва не потрапила у відповідь
 export function toProductResponse(product: Product & { stock: number }) {
 	return {
@@ -157,8 +220,7 @@ export function toProductResponse(product: Product & { stock: number }) {
 		sku: `P-${String(product.id).padStart(6, "0")}`,
 		name: product.name,
 		unit: product.unit,
-		// Архівування ще немає
-		archived: false,
+		archived: product.archivedAt !== null,
 		stock: product.stock / 1000,
 	};
 }

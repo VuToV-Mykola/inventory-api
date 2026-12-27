@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageQuerySchema } from "../../shared/http/request-rules.js";
 import { products } from "./schema.js";
 
 // Лише для порівняння: товар зберігає назву такою, як її ввели.
@@ -32,6 +33,15 @@ export const productChangeSchema = newProductSchema
 		}
 	});
 
+export const productQuerySchema = pageQuerySchema.extend({
+	// Не z.coerce.boolean(): він перетворює "false" на true
+	archived: z
+		.enum(["true", "false"], "Must be true or false")
+		.default("false")
+		.transform((value) => value === "true"),
+});
+
 // Дані, які вже пройшли перевірку
 export type NewProduct = z.output<typeof newProductSchema>;
 export type ProductChange = z.output<typeof productChangeSchema>;
+export type ProductQuery = z.output<typeof productQuerySchema>;

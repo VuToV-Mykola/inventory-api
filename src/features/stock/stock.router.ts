@@ -9,12 +9,18 @@ import {
 	recordMovement,
 	toMovementResponse,
 } from "./movements.js";
-import { newProductSchema, productChangeSchema } from "./product-input.js";
+import {
+	newProductSchema,
+	productChangeSchema,
+	productQuerySchema,
+} from "./product-input.js";
 import {
 	addProduct,
+	archiveProduct,
 	changeProduct,
 	findProduct,
 	listProducts,
+	restoreProduct,
 	takenNameMessage,
 	toProductResponse,
 } from "./products.js";
@@ -23,7 +29,10 @@ function productNotFound() {
 	return new HttpError(404, "Product not found");
 }
 
-type RefusedChange = Extract<ReturnType<typeof changeProduct>, { ok: false }>;
+type RefusedChange = Extract<
+	ReturnType<typeof changeProduct | typeof archiveProduct>,
+	{ ok: false }
+>;
 
 function changeError(refusal: RefusedChange) {
 	switch (refusal.reason) {
@@ -33,6 +42,8 @@ function changeError(refusal: RefusedChange) {
 			return productNotFound();
 		case "refused fields":
 			return new HttpError(409, "Product cannot be changed", refusal.fields);
+		case "product in stock":
+			return new HttpError(409, "Product is still in stock");
 	}
 }
 
@@ -56,6 +67,8 @@ function movementError(refusal: RefusedRecording) {
 			return new HttpError(400, "Invalid request", {
 				quantity: refusal.message,
 			});
+		case "archived product":
+			return new HttpError(409, "Product is archived");
 		case "insufficient stock":
 			return new HttpError(409, "Not enough in stock", {
 				quantity: `Only ${refusal.available} available`,
@@ -90,13 +103,15 @@ export function createStockRouter(db: Database) {
 	);
 
 	router.get("/products", (req, res) => {
-		const query = pageQuerySchema.safeParse(req.query);
+		const query = productQuerySchema.safeParse(req.query);
 		if (!query.success) throw invalidRequest(query.error);
 
+		const { page, limit } = query.data;
 		const { products, total } = listProducts(db, query.data);
 		res.json({
 			products: products.map(toProductResponse),
-			...query.data,
+			page,
+			limit,
 			total,
 		});
 	});
@@ -125,6 +140,24 @@ export function createStockRouter(db: Database) {
 			res.json(toProductResponse(change.product));
 		},
 	);
+
+	for (const [action, change] of [
+		["archive", archiveProduct],
+		["restore", restoreProduct],
+	] as const) {
+		router.post(
+			`/products/:id/${action}`,
+			requireRole("administrator", "manager"),
+			(req, res) => {
+				const result = change(db, {
+					id: parseId(req.params.id, productNotFound),
+					employeeId: res.locals.employee.id,
+				});
+				if (!result.ok) throw changeError(result);
+				res.json(toProductResponse(result.product));
+			},
+		);
+	}
 
 	// Правила для обох типів однакові, крім перевірки залишку в recordMovement
 	for (const [path, type] of [

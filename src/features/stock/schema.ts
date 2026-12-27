@@ -7,6 +7,8 @@ export const products = sqliteTable("products", {
 	// Назва для порівняння: SQLite не враховує регістр лише латинських літер
 	normalizedName: text("normalized_name").notNull().unique(),
 	unit: text({ enum: ["piece", "kilogram", "litre", "metre"] }).notNull(),
+	// Порожній час означає, що товар не в архіві
+	archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
 });
 
 export type Product = typeof products.$inferSelect;

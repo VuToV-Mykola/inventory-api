@@ -134,6 +134,10 @@ export function recordMovement(
 				return { ok: false, reason: "invalid quantity", message } as const;
 			}
 
+			if (product.archivedAt) {
+				return { ok: false, reason: "archived product" } as const;
+			}
+
 			if (type === "issue") {
 				// Запис уже заблоковано, тому інша видача не зменшить залишок до запису цієї
 				const available = stockLevels(tx, [productId]).get(productId) ?? 0;
