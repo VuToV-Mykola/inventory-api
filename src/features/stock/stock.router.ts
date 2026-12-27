@@ -4,7 +4,11 @@ import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
 import { requireRole } from "../auth/role-check.js";
 import { keyHeader, newMovementSchema } from "./movement-input.js";
-import { recordMovement, toMovementResponse } from "./movements.js";
+import {
+	listMovements,
+	recordMovement,
+	toMovementResponse,
+} from "./movements.js";
 import { newProductSchema } from "./product-input.js";
 import {
 	addProduct,
@@ -119,6 +123,21 @@ export function createStockRouter(db: Database) {
 			},
 		);
 	}
+
+	router.get("/products/:id/movements", (req, res) => {
+		const productId = parseId(req.params.id, productNotFound);
+		const query = pageQuerySchema.safeParse(req.query);
+		if (!query.success) throw invalidRequest(query.error);
+		// Інакше невідомий товар виглядав би як товар без рухів
+		if (!findProduct(db, productId)) throw productNotFound();
+
+		const { movements, total } = listMovements(db, productId, query.data);
+		res.json({
+			movements: movements.map(toMovementResponse),
+			...query.data,
+			total,
+		});
+	});
 
 	return router;
 }

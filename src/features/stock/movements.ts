@@ -1,4 +1,4 @@
-import { eq, inArray, type SQL, sql } from "drizzle-orm";
+import { count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { isActive } from "../employees/employees.js";
 import { employees } from "../employees/schema.js";
@@ -40,7 +40,7 @@ function toThousandths(quantity: number) {
 }
 
 // Автор потрібен у відповіді, тому рух завжди читаємо разом із ним
-function findMovement(db: Pick<Database, "select">, condition: SQL) {
+function selectMovements(db: Pick<Database, "select">) {
 	return db
 		.select({
 			movement: movements,
@@ -51,9 +51,27 @@ function findMovement(db: Pick<Database, "select">, condition: SQL) {
 			},
 		})
 		.from(movements)
-		.innerJoin(employees, eq(movements.employeeId, employees.id))
-		.where(condition)
-		.get();
+		.innerJoin(employees, eq(movements.employeeId, employees.id));
+}
+
+export function listMovements(
+	db: Database,
+	productId: number,
+	{ page, limit }: { page: number; limit: number },
+) {
+	const ofProduct = eq(movements.productId, productId);
+	return {
+		movements: selectMovements(db)
+			.where(ofProduct)
+			// Не за часом: він може бути однаковим, а id зростає в порядку запису
+			.orderBy(desc(movements.id))
+			.limit(limit)
+			.offset((page - 1) * limit)
+			.all(),
+		total:
+			db.select({ total: count() }).from(movements).where(ofProduct).get()
+				?.total ?? 0,
+	};
 }
 
 interface Recording {
@@ -77,10 +95,9 @@ export function recordMovement(
 
 			// Стоїть перед перевіркою товару: повтор має вдатися, хоч би як товар змінився.
 			// Запис заблоковано, тому другий одночасний запит уже побачить рух першого
-			const earlier = findMovement(
-				tx,
-				eq(movements.idempotencyKey, idempotencyKey),
-			);
+			const earlier = selectMovements(tx)
+				.where(eq(movements.idempotencyKey, idempotencyKey))
+				.get();
 			if (earlier) {
 				const { movement } = earlier;
 				const same =
@@ -131,7 +148,7 @@ export function recordMovement(
 				})
 				.returning({ id: movements.id })
 				.get();
-			const recorded = findMovement(tx, eq(movements.id, id));
+			const recorded = selectMovements(tx).where(eq(movements.id, id)).get();
 			if (!recorded) throw new Error("Recorded movement not found");
 			return { ok: true, repeated: false, recorded } as const;
 		},
@@ -143,7 +160,7 @@ export function recordMovement(
 export function toMovementResponse({
 	movement,
 	employee,
-}: NonNullable<ReturnType<typeof findMovement>>) {
+}: ReturnType<typeof listMovements>["movements"][number]) {
 	return {
 		id: movement.id,
 		type: movement.type,

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add products, managers and workers record receipts and issues, and every employee sees the products with their stock levels.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -135,12 +135,15 @@ A role that does not allow the action responds 403.
 | ----------------------------- | --------------- | ----------------------------------- |
 | `POST /products/:id/receipts` | manager, worker | 201, new movement; 200 for a repeat |
 | `POST /products/:id/issues`   | manager, worker | 201, new movement; 200 for a repeat |
+| `GET /products/:id/movements` | all roles       | 200, one page of movements          |
 
 A receipt brings a quantity of a product into stock, and an issue takes it out for any reason. A mistake is corrected with an opposite movement. A movement has `id`, `type` (`receipt` or `issue`), `quantity`, `comment`, `createdAt` (ISO 8601, UTC) and `employee`, its author, with only `id`, `firstName` and `lastName`. The server sets the time and takes the author from the session; values for them in the request have no effect.
 
-Both endpoints take JSON with `quantity`, required, and `comment`, optional. `quantity` is a number greater than 0 and at most 1,000,000. It must be whole for a `piece`, and has at most 3 decimal places for the other units; the API never rounds it. Sums are exact. `comment` has at most 500 characters after trimming, and an empty one is returned as `null`. Invalid data responds 400 and names the fields in `error.fields`. An unknown product responds 404.
+The endpoints that record a movement take JSON with `quantity`, required, and `comment`, optional. `quantity` is a number greater than 0 and at most 1,000,000. It must be whole for a `piece`, and has at most 3 decimal places for the other units; the API never rounds it. Sums are exact. `comment` has at most 500 characters after trimming, and an empty one is returned as `null`. Invalid data responds 400 and names the fields in `error.fields`. An unknown product responds 404.
 
 An issue larger than the stock level responds 409, and `error.fields.quantity` gives the available quantity, for example `Only 3 available`. Nothing is recorded then. An issue of the whole stock level leaves 0.
+
+`GET /products/:id/movements` returns the history of one product: `movements`, `page`, `limit` and `total`, the number of all its movements. The newest movement is first, in the order of recording. The pages work like those of `GET /employees`. Movements of a deactivated employee keep their author. No endpoint changes or deletes a movement.
 
 ### Repeated requests
 
