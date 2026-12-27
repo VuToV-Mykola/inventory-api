@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Sign-in limits), 05 (Password change), 07 (Contact correction)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `.scratch/employee-auth/spec.md`
 
