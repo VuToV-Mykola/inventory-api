@@ -90,7 +90,6 @@ export function createAuthRouter({
 	return router;
 }
 
-// Окремо від решти: потребує підтверджених контактів
 export function createPasswordRouter({
 	db,
 	logger,

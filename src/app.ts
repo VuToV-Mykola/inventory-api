@@ -7,7 +7,6 @@ import {
 	createPasswordRouter,
 } from "./features/auth/auth.router.js";
 import { createContactsRouter } from "./features/auth/contacts.router.js";
-import { requireConfirmedContacts } from "./features/auth/contacts-check.js";
 import { createPasswordResetRouter } from "./features/auth/password-reset.router.js";
 import { requireSession } from "./features/auth/session-check.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
@@ -73,9 +72,6 @@ export function createApp({
 	app.use(requireSession(db));
 	app.use(createAuthRouter({ db, cookieSecure }));
 	app.use(createContactsRouter({ db, logger, sendEmail, telegramBot }));
-
-	// Усе, що підключено нижче, потребує ще й підтверджених контактів
-	app.use(requireConfirmedContacts);
 	app.use(createPasswordRouter({ db, logger }));
 	app.use(createEmployeesRouter(db));
 	app.use(createStockRouter(db));

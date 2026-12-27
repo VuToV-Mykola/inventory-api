@@ -11,7 +11,7 @@ const managerId = 2;
 
 beforeEach(async () => {
 	shop = await startStockApp("slow-requests");
-	managerCookie = await shop.registerConfirmed("maria", "manager");
+	managerCookie = await shop.register("maria", "manager");
 	await shop.post("/products", managerCookie, { name: "Цукор", unit: "piece" });
 });
 

@@ -17,7 +17,7 @@ const cups = 2;
 beforeEach(async () => {
 	shop = await startStockApp("movements");
 	({ app, administratorCookie } = shop);
-	workerCookie = await shop.registerConfirmed("petro", "worker");
+	workerCookie = await shop.register("petro", "worker");
 	await add({ name: "Цукор", unit: "kilogram" });
 	await add({ name: "Чашка", unit: "piece" });
 });
@@ -204,7 +204,7 @@ describe("receipt", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		const cookie = await shop.registerConfirmed("maria", "manager");
+		const cookie = await shop.register("maria", "manager");
 
 		const response = await receive(cups, { quantity: 1 }, { cookie });
 
@@ -230,14 +230,10 @@ describe("receipt", () => {
 		expect(await stockOf(cups)).toBe(0);
 	});
 
-	test("needs a session and confirmed contacts", async () => {
-		const cookie = await shop.register("maria", "worker");
+	test("needs a session", async () => {
+		const response = await receive(cups, { quantity: 1 }, { cookie: "" });
 
-		const anonymous = await receive(cups, { quantity: 1 }, { cookie: "" });
-		const unconfirmed = await receive(cups, { quantity: 1 }, { cookie });
-
-		expect(anonymous.status).toBe(401);
-		expect(unconfirmed.status).toBe(403);
+		expect(response.status).toBe(401);
 		expect(await stockOf(cups)).toBe(0);
 	});
 
@@ -351,7 +347,7 @@ describe("repeated request", () => {
 	);
 
 	test("is refused with a different author", async () => {
-		const cookie = await shop.registerConfirmed("maria", "manager");
+		const cookie = await shop.register("maria", "manager");
 		const key = randomUUID();
 		await receive(cups, { quantity: 2 }, { key });
 
@@ -570,7 +566,7 @@ describe("issue", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		const cookie = await shop.registerConfirmed("maria", "manager");
+		const cookie = await shop.register("maria", "manager");
 		await receive(cups, { quantity: 1 });
 
 		const response = await issue(cups, { quantity: 1 }, { cookie });

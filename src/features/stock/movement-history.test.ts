@@ -15,7 +15,7 @@ const cups = 2;
 beforeEach(async () => {
 	shop = await startStockApp("movement-history");
 	({ app, administratorCookie } = shop);
-	workerCookie = await shop.registerConfirmed("petro", "worker");
+	workerCookie = await shop.register("petro", "worker");
 	await shop.post("/products", administratorCookie, {
 		name: "Цукор",
 		unit: "kilogram",
@@ -142,7 +142,7 @@ test("keeps the author without contacts after their deactivation", async () => {
 
 test("is available to every role", async () => {
 	await receive(cups, 1);
-	const managerCookie = await shop.registerConfirmed("maria", "manager");
+	const managerCookie = await shop.register("maria", "manager");
 
 	for (const cookie of [administratorCookie, managerCookie, workerCookie]) {
 		const response = await history(cups, "", cookie);
@@ -151,11 +151,8 @@ test("is available to every role", async () => {
 	}
 });
 
-test("needs a session and confirmed contacts", async () => {
-	const unconfirmedCookie = await shop.register("maria", "manager");
-
+test("needs a session", async () => {
 	expect((await history(cups, "", "")).status).toBe(401);
-	expect((await history(cups, "", unconfirmedCookie)).status).toBe(403);
 });
 
 test.each(["99", "0", "abc", "1e0"])(

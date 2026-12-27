@@ -64,7 +64,7 @@ async function startServer() {
 // В одному процесі транзакції й так виконуються по черзі.
 // Блокування запису в базі перевіряють лише запити до різних процесів
 test("only one of two simultaneous issues to different servers succeeds", async () => {
-	const cookie = await shop.registerConfirmed("petro", "worker");
+	const cookie = await shop.register("petro", "worker");
 	const products = Array.from({ length: 30 }, (_, index) => index + 1);
 	for (const id of products) {
 		await shop.post("/products", shop.administratorCookie, {

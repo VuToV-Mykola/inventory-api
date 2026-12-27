@@ -26,8 +26,7 @@ import { type Employee, employees } from "./schema.js";
 // Приймає і транзакцію, тому пароль хешують заздалегідь: вона синхронна
 function insertEmployee(
 	db: Pick<Database, "insert">,
-	employee: Omit<Registration, "password"> &
-		Pick<Employee, "passwordHash" | "confirmationExempt">,
+	employee: Omit<Registration, "password"> & Pick<Employee, "passwordHash">,
 ) {
 	return db
 		.insert(employees)
@@ -45,7 +44,6 @@ export async function createFirstAdministrator(
 		...fields,
 		passwordHash: await hashPassword(password),
 		role: "administrator",
-		confirmationExempt: true,
 	});
 }
 
@@ -92,11 +90,7 @@ export async function registerEmployee(
 					return { ok: false, reason: "administrator is deactivated" } as const;
 				}
 
-				const employee = insertEmployee(tx, {
-					...fields,
-					passwordHash,
-					confirmationExempt: false,
-				});
+				const employee = insertEmployee(tx, { ...fields, passwordHash });
 				return { ok: true, employee } as const;
 			},
 			// Блокує запис від початку, а не після читання адміністратора

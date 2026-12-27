@@ -23,7 +23,7 @@ const salt = { ...sugar, id: 2, sku: "P-000002", name: "Сіль" };
 beforeEach(async () => {
 	shop = await startStockApp("product-correction");
 	({ app, administratorCookie } = shop);
-	managerCookie = await shop.registerConfirmed("maria", "manager");
+	managerCookie = await shop.register("maria", "manager");
 	for (const { name, unit } of [sugar, salt]) {
 		await shop.post("/products", managerCookie, { name, unit });
 	}
@@ -182,18 +182,12 @@ test("is allowed for an administrator", async () => {
 	expect(response.status).toBe(200);
 });
 
-test("is refused for a worker, without confirmed contacts and without a session", async () => {
+test("is refused for a worker and without a session", async () => {
 	const workerCookie = await shop.register("petro", "worker");
 
-	const unconfirmed = await correct(1, { name: "Мед" }, workerCookie);
-	await shop.confirmContacts(workerCookie);
 	const worker = await correct(1, { name: "Мед" }, workerCookie);
 	const anonymous = await correct(1, { name: "Мед" }, "");
 
-	expect(unconfirmed.status).toBe(403);
-	expect(unconfirmed.body.error.message).toBe(
-		"Confirm your email and phone number first",
-	);
 	expect(worker.status).toBe(403);
 	expect(worker.body.error.message).toBe(
 		"Your role does not allow this action",

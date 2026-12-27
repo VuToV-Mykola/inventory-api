@@ -41,14 +41,14 @@ Use the same command to create another administrator when nobody can sign in.
 
 ## Authentication
 
-| Endpoint                            | Access             | Success                               |
-| ----------------------------------- | ------------------ | ------------------------------------- |
-| `POST /auth/login`                  | public             | 200, current employee, session cookie |
-| `GET /auth/me`                      | signed in          | 200, current employee                 |
-| `POST /auth/logout`                 | signed in          | 204, cookie cleared                   |
-| `POST /auth/password`               | confirmed contacts | 204                                   |
-| `POST /auth/password-reset/request` | public             | 202                                   |
-| `POST /auth/password-reset/confirm` | public             | 204                                   |
+| Endpoint                            | Access    | Success                               |
+| ----------------------------------- | --------- | ------------------------------------- |
+| `POST /auth/login`                  | public    | 200, current employee, session cookie |
+| `GET /auth/me`                      | signed in | 200, current employee                 |
+| `POST /auth/logout`                 | signed in | 204, cookie cleared                   |
+| `POST /auth/password`               | signed in | 204                                   |
+| `POST /auth/password-reset/request` | public    | 202                                   |
+| `POST /auth/password-reset/confirm` | public    | 204                                   |
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
@@ -56,7 +56,7 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 `POST /auth/password` takes JSON with `currentPassword` and `newPassword`. The new password has 12 to 128 characters and must differ from the current one. The change ends all other sessions of the employee and keeps the one that made it. A wrong current password responds 400 and names the field in `error.fields`. After 10 wrong current passwords of one employee in 15 minutes, the endpoint responds 429 with the same headers as sign-in. This limit is separate from the sign-in limits.
 
-Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. With a session, an address that does not exist responds 404. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
 ### Password reset
 
@@ -68,13 +68,9 @@ The email contains a link to the page from `PASSWORD_RESET_URL` with the `token`
 
 Requests are limited per 15 minutes: 10 for one email from one IP address, and 100 from one IP address for all emails together. Unlike sign-in, every request counts. Above a limit the response is 429 with the same headers as sign-in. The counters are separate from those of sign-in, so an employee who reached the sign-in limit can still request a reset. A reset does not clear the sign-in limit. Without SMTP every request responds 503.
 
-### Access before contact confirmation
-
-An employee registered over the API has access only after confirming both contacts. Until then they can use `GET /auth/me`, `POST /auth/logout` and the [contact confirmation](#contact-confirmation) endpoints. Every other address that is not public responds 403 with `Confirm your email and phone number first`, including addresses that do not exist. A missing role has a different message. Access opens without a new sign-in, and is limited again when an administrator changes a contact.
-
-An administrator created with `npm run admin:create` is not limited. New routers get this check when they are added below `requireConfirmedContacts`.
-
 ## Contact confirmation
+
+Access depends only on the session and the role, so employees can work without confirming their contacts. Contact confirmation is needed only to reset a forgotten password: the link goes only to a confirmed email address, whatever the role.
 
 | Endpoint                               | Access    | Success               |
 | -------------------------------------- | --------- | --------------------- |

@@ -164,16 +164,13 @@ describe("addition", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		const cookie = await shop.registerConfirmed("petro", "manager");
+		const cookie = await shop.register("petro", "manager");
 
 		expect((await add(sugar, cookie)).status).toBe(201);
 	});
 
 	test("is refused for a worker", async () => {
-		const response = await add(
-			sugar,
-			await shop.registerConfirmed("petro", "worker"),
-		);
+		const response = await add(sugar, await shop.register("petro", "worker"));
 
 		expect(response.status).toBe(403);
 		expect(response.body).toEqual({
@@ -277,7 +274,7 @@ describe("access", () => {
 		"the role %s can view products",
 		async (role) => {
 			await add(sugar);
-			const cookie = await shop.registerConfirmed("petro", role);
+			const cookie = await shop.register("petro", role);
 
 			expect((await list("", cookie)).body.products).toEqual([addedSugar]);
 			expect((await open(1, cookie)).body).toEqual(addedSugar);
@@ -288,22 +285,9 @@ describe("access", () => {
 		["get", "/products"],
 		["post", "/products"],
 		["get", "/products/1"],
-	] as const)(
-		"needs a session and confirmed contacts: %s %s",
-		async (method, path) => {
-			await add(sugar);
-			const cookie = await shop.register("petro", "manager");
+	] as const)("needs a session: %s %s", async (method, path) => {
+		await add(sugar);
 
-			const anonymous = await request(app)[method](path);
-			const unconfirmed = await request(app)
-				[method](path)
-				.set("Cookie", cookie);
-
-			expect(anonymous.status).toBe(401);
-			expect(unconfirmed.status).toBe(403);
-			expect(unconfirmed.body).toEqual({
-				error: { message: "Confirm your email and phone number first" },
-			});
-		},
-	);
+		expect((await request(app)[method](path)).status).toBe(401);
+	});
 });

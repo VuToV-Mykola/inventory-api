@@ -4,7 +4,6 @@ import request from "supertest";
 import { expect, vi } from "vitest";
 import { createApp } from "../../app.js";
 import { employees } from "../../features/employees/schema.js";
-import { startContactServices } from "./contact-services.js";
 import {
 	createTestDatabase,
 	password,
@@ -21,12 +20,7 @@ type Username = keyof typeof people;
 // Застосунок з адміністратором, який уже увійшов. name різний у кожному файлі тестів
 export async function startStockApp(name: string) {
 	const connection = await createTestDatabase(name);
-	const services = await startContactServices(connection.db);
-	const app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
+	const app = createApp({ db: connection.db, logger: silentLogger });
 
 	async function signIn(login: string) {
 		const response = await request(app)
@@ -49,7 +43,6 @@ export async function startStockApp(name: string) {
 		return response.body;
 	}
 
-	// Контакти ще не підтверджено, тому доступу до складу немає
 	async function register(username: Username, role: string) {
 		await post("/employees", administratorCookie, {
 			...people[username],
@@ -59,16 +52,6 @@ export async function startStockApp(name: string) {
 			password,
 		});
 		return signIn(username);
-	}
-
-	function confirmContacts(cookie: string) {
-		return services.confirmContacts(app, cookie);
-	}
-
-	async function registerConfirmed(username: Username, role: string) {
-		const cookie = await register(username, role);
-		await confirmContacts(cookie);
-		return cookie;
 	}
 
 	function setDeactivatedAt(id: number, deactivatedAt: Date | null) {
@@ -95,14 +78,11 @@ export async function startStockApp(name: string) {
 		administratorCookie,
 		post,
 		register,
-		confirmContacts,
-		registerConfirmed,
 		setDeactivatedAt,
 		deactivateBeforeTransaction,
 		close: async () => {
 			vi.useRealTimers();
 			vi.restoreAllMocks();
-			await services.close();
 			connection.close();
 		},
 	};
