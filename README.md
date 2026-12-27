@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. The project is currently a skeleton: it has no business logic yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -11,8 +11,12 @@ Inventory management API for a small shop. The project is currently a skeleton: 
 
 ```sh
 npm install
+npm run db:migrate
+npm run admin:create
 npm run dev
 ```
+
+`db:migrate` creates the tables. The server does not apply migrations itself, so run this command again after every update that adds one. `admin:create` adds the first administrator, see [First administrator](#first-administrator).
 
 Then check that the server works:
 
@@ -22,29 +26,142 @@ curl -i http://localhost:3000/health
 
 `GET /health` responds `200 {"status":"ok"}` when the server and the database work, and `503 {"status":"error"}` when the database is unavailable.
 
+## First administrator
+
+Employees do not register themselves, so the first administrator is created on the server, after the migrations are applied:
+
+| Where                    | Command                     |
+| ------------------------ | --------------------------- |
+| Source code              | `npm run admin:create`      |
+| Compiled build (`dist/`) | `npm run admin:create:prod` |
+
+The command needs an interactive terminal. It asks for the first name, last name, username, email, phone number and password, and asks again when a value is invalid or already taken. The password is not displayed and cannot be passed as an argument.
+
+Use the same command to create another administrator when nobody can sign in.
+
+## Authentication
+
+| Endpoint                            | Access             | Success                               |
+| ----------------------------------- | ------------------ | ------------------------------------- |
+| `POST /auth/login`                  | public             | 200, current employee, session cookie |
+| `GET /auth/me`                      | signed in          | 200, current employee                 |
+| `POST /auth/logout`                 | signed in          | 204, cookie cleared                   |
+| `POST /auth/password`               | confirmed contacts | 204                                   |
+| `POST /auth/password-reset/request` | public             | 202                                   |
+| `POST /auth/password-reset/confirm` | public             | 204                                   |
+
+`POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
+
+Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Above a limit, sign-in responds 429 even with the correct password, and the `Retry-After` header gives the number of seconds to wait. The `RateLimit` and `RateLimit-Policy` headers describe the limits. Only 401 responses count as failed sign-ins. The counters are kept in memory, so a restart clears them.
+
+`POST /auth/password` takes JSON with `currentPassword` and `newPassword`. The new password has 12 to 128 characters and must differ from the current one. The change ends all other sessions of the employee and keeps the one that made it. A wrong current password responds 400 and names the field in `error.fields`. After 10 wrong current passwords of one employee in 15 minutes, the endpoint responds 429 with the same headers as sign-in. This limit is separate from the sign-in limits.
+
+Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+
+### Password reset
+
+`POST /auth/password-reset/request` takes JSON with `email`. It responds 202 for any well-formed address and does not wait for the email, so the response does not show who works in the shop. Only an active employee with a confirmed email receives a message. For any other address the log has the reason, without the address itself.
+
+The email contains a link to the page from `PASSWORD_RESET_URL` with the `token` query parameter. A link works once and for one hour. A newer request replaces it, and a password change, a changed email or deactivation deletes it.
+
+`POST /auth/password-reset/confirm` takes JSON with `token` and `newPassword`, which follows the same rules as at registration. The reset ends all of the employee's sessions and does not sign them in. Every unusable token responds 400 with the same message. An invalid new password also responds 400, names the field in `error.fields` and does not use up the link.
+
+Requests are limited per 15 minutes: 10 for one email from one IP address, and 100 from one IP address for all emails together. Unlike sign-in, every request counts. Above a limit the response is 429 with the same headers as sign-in. The counters are separate from those of sign-in, so an employee who reached the sign-in limit can still request a reset. A reset does not clear the sign-in limit. Without SMTP every request responds 503.
+
+### Access before contact confirmation
+
+An employee registered over the API has access only after confirming both contacts. Until then they can use `GET /auth/me`, `POST /auth/logout` and the [contact confirmation](#contact-confirmation) endpoints. Every other address that is not public responds 403 with `Confirm your email and phone number first`, including addresses that do not exist. A missing role has a different message. Access opens without a new sign-in, and is limited again when an administrator changes a contact.
+
+An administrator created with `npm run admin:create` is not limited. New routers get this check when they are added below `requireConfirmedContacts`.
+
+## Contact confirmation
+
+| Endpoint                               | Access    | Success               |
+| -------------------------------------- | --------- | --------------------- |
+| `POST /auth/contacts/:contact/code`    | signed in | 202, code sent        |
+| `POST /auth/contacts/:contact/confirm` | signed in | 200, current employee |
+
+`:contact` is `email` or `phone`; any other value responds 404. The email code arrives by email, and the phone code arrives in Telegram.
+
+The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 in any 60 minutes for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
+
+A Telegram bot cannot write to a phone number first. Before the first phone code, the employee opens the bot and shares their number with its button. Until then the first endpoint responds 409, and the message contains the address of the bot. This response does not count towards the limits. The number shared in Telegram must be the one in the employee's record, so a changed phone number must be shared again.
+
+The second endpoint takes JSON with `code`, a string of 6 digits. A code works once, for 10 minutes, and only for the contact value it was sent to. A new request replaces it, and 5 failed attempts delete it. Every unusable code responds 400 with the same message.
+
+To set up the email service and the Telegram bot, see [Service setup](docs/service-setup.md).
+
+## Employees
+
+| Endpoint                         | Access                 | Success                    |
+| -------------------------------- | ---------------------- | -------------------------- |
+| `POST /employees`                | administrator          | 201, new employee          |
+| `GET /employees`                 | administrator, manager | 200, one page of employees |
+| `PATCH /employees/:id/contacts`  | administrator          | 200, employee              |
+| `POST /employees/:id/deactivate` | administrator          | 200, employee              |
+| `POST /employees/:id/activate`   | administrator          | 200, employee              |
+
+`POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
+
+`GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+`PATCH /employees/:id/contacts` takes JSON with `email`, `phone` or both, under the same rules as registration. A changed contact becomes unconfirmed, and the code sent to the old value stops working. A value equal to the current one changes nothing. The employee's sessions keep working, and the next sign-in needs the new contact or the username. A contact that belongs to another employee responds 409 and names the field in `error.fields`; then neither contact changes. The contacts of a deactivated employee can be corrected too.
+
+Deactivation ends all of the employee's sessions at once and prevents new ones. The employee stays in the list. Activation allows sign-in again, but does not restore the earlier sessions. Repeating either action changes nothing. An unknown employee responds 404, and an administrator who deactivates themselves receives 409.
+
+A role that does not allow the action responds 403.
+
 ## Configuration
 
-All variables are optional. To change them, copy `.env.example` to `.env`.
+All variables are optional, but the SMTP and Telegram variables only together, see below. To change them, copy `.env.example` to `.env`.
 
-| Variable        | Default               | Meaning                                                        |
-| --------------- | --------------------- | -------------------------------------------------------------- |
-| `PORT`          | `3000`                | HTTP port                                                      |
-| `DATABASE_PATH` | `./data/inventory.db` | SQLite database file                                           |
-| `LOG_LEVEL`     | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| Variable                | Default               | Meaning                                                        |
+| ----------------------- | --------------------- | -------------------------------------------------------------- |
+| `PORT`                  | `3000`                | HTTP port                                                      |
+| `DATABASE_PATH`         | `./data/inventory.db` | SQLite database file                                           |
+| `LOG_LEVEL`             | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `COOKIE_SECURE`         | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
+| `TRUST_PROXY`           | `0`                   | Number of reverse proxies in front of the API                  |
+| `SMTP_HOST`             | none                  | Email server                                                   |
+| `SMTP_PORT`             | none                  | Port of the email server, usually `587` or `465`               |
+| `SMTP_FROM`             | none                  | Sender address                                                 |
+| `SMTP_USER`             | none                  | User name for the email server                                 |
+| `SMTP_PASSWORD`         | none                  | Password for the email server                                  |
+| `PASSWORD_RESET_URL`    | none                  | Frontend page that the password reset link opens               |
+| `TELEGRAM_BOT_TOKEN`    | none                  | Token of the Telegram bot                                      |
+| `TELEGRAM_BOT_USERNAME` | none                  | Username of the Telegram bot, without `@`                      |
+
+With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
+
+`TRUST_PROXY` must match the real deployment, because the sign-in and password reset limits depend on the client's IP address. With `0` the API uses the address of the connection and ignores the `X-Forwarded-For` header.
+
+- If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
+- If the value is too high, a client can forge its address and avoid the limits.
+
+Without the SMTP variables the server starts with a warning, and email codes and password reset are not available. `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` and `PASSWORD_RESET_URL` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 
-| Command               | What it does                                 |
-| --------------------- | -------------------------------------------- |
-| `npm run dev`         | Run the server with reload and readable logs |
-| `npm run build`       | Compile TypeScript to `dist/`                |
-| `npm start`           | Run the compiled server                      |
-| `npm test`            | Run the tests                                |
-| `npm run typecheck`   | Check types                                  |
-| `npm run lint`        | Check code style                             |
-| `npm run format`      | Fix code style                               |
-| `npm run db:generate` | Generate a migration from the schema         |
-| `npm run db:migrate`  | Apply migrations to the database             |
+| Command                     | What it does                                    |
+| --------------------------- | ----------------------------------------------- |
+| `npm run dev`               | Run the server with reload and readable logs    |
+| `npm run build`             | Compile TypeScript to `dist/`                   |
+| `npm start`                 | Run the compiled server                         |
+| `npm test`                  | Run the tests                                   |
+| `npm run typecheck`         | Check types                                     |
+| `npm run lint`              | Check code style                                |
+| `npm run format`            | Fix code style                                  |
+| `npm run db:generate`       | Generate a migration from the schema            |
+| `npm run db:migrate`        | Apply migrations to the database                |
+| `npm run admin:create`      | Create an administrator                         |
+| `npm run admin:create:prod` | Create an administrator with the compiled build |
+| `npm run clean:macos`       | Delete the `._*` files that macOS creates       |
+
+### `._*` files on macOS
+
+On a disk that cannot store macOS file attributes, for example exFAT, macOS puts them into separate `._*` files next to the originals. They cannot be turned off, but they are safe to delete here. In `node_modules` they can prevent a native package such as `argon2` from loading, and in `.git` they cause `git fsck` errors.
+
+`npm install` deletes them from the whole project. At any other time run `npm run clean:macos`. To avoid them completely, keep the project on an APFS disk.
 
 ## Structure
 
@@ -53,7 +170,7 @@ src/
   app.ts        builds the Express application
   server.ts     starts and stops the server
   features/     one folder per domain
-  shared/       code used by all domains: config, database, HTTP errors
+  shared/       code used by all domains: config, database, email, Telegram, HTTP errors
 drizzle/        generated migrations
 ```
 

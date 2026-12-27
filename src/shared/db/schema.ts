@@ -1,3 +1,3 @@
-// Спільна схема для drizzle-kit: сюди реекспортуємо schema.ts кожного домену.
-// Поки таблиць немає, файл порожній, але без нього команди db:* завершуються помилкою.
-export {};
+// Спільна схема для drizzle-kit: сюди реекспортуємо schema.ts кожного домену
+export * from "../../features/auth/schema.js";
+export * from "../../features/employees/schema.js";
