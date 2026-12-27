@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Sign-in and protection by default)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `.scratch/employee-auth/spec.md`
 
