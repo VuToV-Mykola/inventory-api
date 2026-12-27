@@ -60,14 +60,16 @@ Every address except `GET /health`, `POST /auth/login` and the two [password res
 
 ### Changes during a request
 
-Every request that changes employees or products or records a movement checks the session and the role again, in the same transaction as the write. If either changed while the request was in progress, nothing is written:
+Every write that depends on a role checks the session and the role again, in the same transaction. These are all the changes under [Employees](#employees), [Products](#products) and [Movements](#movements). If the session or the role changed while such a request was in progress:
 
-- A session that ended for any reason, such as sign-out, deactivation, a password reset or expiry, responds 401.
-- A role that no longer allows the action responds 403. If the new role still allows it, the request succeeds.
+- A session that ended for any reason, such as sign-out, deactivation, a password reset or expiry, responds 401, and nothing is written.
+- A role that no longer allows the action responds 403, and nothing is written. If the new role still allows it, the request succeeds.
 
 These responses come before 400, 404 and 409, also when the change happened while the request body was arriving. They do not show which usernames, contacts or product names are taken.
 
-In the code, a route that writes takes its roles from `requireRole` and its body from `jsonFromAuthor`, and writes through `writeAsAuthor`. All three are in `src/features/auth/role-check.ts`.
+Writes that any signed-in employee can make for themselves, such as `POST /auth/password`, do not depend on a role and do not use this check.
+
+In the code, a route whose write depends on a role takes its roles from `requireRole` and its body from `jsonFromAuthor`, and writes through `writeAsAuthor`. All three are in `src/features/auth/role-check.ts`.
 
 ### Password reset
 
