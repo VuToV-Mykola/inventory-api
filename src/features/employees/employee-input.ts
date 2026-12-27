@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { employees } from "./schema.js";
 
 const name = z
-	.string()
+	.string("Required")
 	.trim()
 	.min(1, "Must not be empty")
 	.max(100, "Must have at most 100 characters");
@@ -25,7 +26,7 @@ export const employeeInputSchema = z.object({
 	lastName: name,
 	// Перша літера відрізняє username від телефону, а відсутність @ від email
 	username: z
-		.string()
+		.string("Required")
 		.trim()
 		.toLowerCase()
 		.regex(
@@ -33,12 +34,12 @@ export const employeeInputSchema = z.object({
 			"Must have 3 to 32 characters, start with a Latin letter and contain only Latin letters, digits, dots, underscores and hyphens",
 		),
 	email: z
-		.string()
+		.string("Required")
 		.trim()
 		.toLowerCase()
 		.pipe(z.email("Must be a valid email address")),
 	phone: z
-		.string()
+		.string("Required")
 		.transform(normalizePhone)
 		.pipe(
 			z
@@ -49,9 +50,19 @@ export const employeeInputSchema = z.object({
 				),
 		),
 	password: z
-		.string()
+		.string("Required")
 		.min(12, "Must have at least 12 characters")
 		.max(128, "Must have at most 128 characters"),
 });
 
+export const registrationSchema = employeeInputSchema.extend({
+	role: z.enum(
+		employees.role.enumValues,
+		"Must be administrator, manager or worker",
+	),
+});
+
 export type EmployeeInput = z.input<typeof employeeInputSchema>;
+
+// Дані, які вже пройшли перевірку і нормалізацію
+export type Registration = z.output<typeof registrationSchema>;

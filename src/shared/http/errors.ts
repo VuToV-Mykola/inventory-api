@@ -1,6 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import type { Logger } from "pino";
+import type { ZodError } from "zod";
 
 export class HttpError extends Error {
 	constructor(
@@ -10,6 +11,19 @@ export class HttpError extends Error {
 	) {
 		super(message);
 	}
+}
+
+export function invalidRequest(error: ZodError) {
+	return new HttpError(
+		400,
+		"Invalid request",
+		Object.fromEntries(
+			error.issues
+				// Порожній шлях означає, що саме тіло не є об'єктом
+				.filter((issue) => issue.path.length > 0)
+				.map((issue) => [issue.path.join("."), issue.message]),
+		),
+	);
 }
 
 export const notFoundHandler: RequestHandler = (_req, res) => {

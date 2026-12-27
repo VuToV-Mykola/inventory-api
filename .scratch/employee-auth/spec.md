@@ -114,7 +114,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 | `POST /auth/password-reset/request`    | public                                      | 202                                   |
 | `POST /auth/password-reset/confirm`    | public                                      | 204                                   |
 | `POST /employees`                      | administrator                               | 201, new employee                     |
-| `GET /employees`                       | administrator, manager                      | 200, all employees, no pagination     |
+| `GET /employees`                       | administrator, manager                      | 200, one page of employees            |
 | `PATCH /employees/:id/contacts`        | administrator                               | 200, employee                         |
 | `POST /employees/:id/deactivate`       | administrator                               | 200, employee                         |
 | `POST /employees/:id/activate`         | administrator                               | 200, employee                         |
@@ -124,6 +124,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - Every representation of an employee shows whether the email and the phone number are confirmed. Password hashes are never part of a response.
 - Errors keep the current shape, `{ error: { message } }`. Validation errors respond 400 and add `error.fields`, which maps a field name to its message.
 - A taken username, email or phone number responds 409 with the same `error.fields`.
+- `GET /employees` takes `page` (default 1) and `limit` (default 20, at most 100) and returns `employees`, `page`, `limit` and `total`. The order is the order of registration.
 - An administrator who deactivates themselves receives 409. An unknown employee responds 404.
 - Deactivating a deactivated employee, or activating an active one, succeeds and changes nothing.
 - A wrong current password during a password change responds 400 with `error.fields`, not 401, because 401 means that the session is not valid.

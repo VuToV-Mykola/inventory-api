@@ -8,6 +8,7 @@ import {
 	createFirstAdministrator,
 	isTaken,
 	isUniqueField,
+	takenMessage,
 } from "./employees.js";
 
 function createPrompt() {
@@ -62,7 +63,7 @@ function findProblem(db: Database, field: keyof EmployeeInput, value: string) {
 	if (!result.success) return result.error.issues[0]?.message;
 
 	return isUniqueField(field) && isTaken(db, field, result.data)
-		? "Already taken"
+		? takenMessage
 		: undefined;
 }
 

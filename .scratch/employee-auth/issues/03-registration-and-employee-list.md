@@ -14,7 +14,7 @@
 - [ ] Invalid data responds 400 with a message for each invalid field.
 - [ ] A taken username, email or phone number responds 409 and names the field, including when two registrations arrive at the same time.
 - [ ] Usernames, emails, phone numbers and passwords follow the rules in the spec. The command and registration share the same validation.
-- [ ] The list contains all employees and shows the role, whether each contact is confirmed, and whether the employee is active.
+- [ ] The list contains all employees, in pages chosen with `page` and `limit`, and shows the role, whether each contact is confirmed, and whether the employee is active.
 - [ ] Managers can read the list but not register. Workers can do neither. A missing role responds 403.
 - [ ] New employees have unconfirmed contacts and are not exempt. Their access is not limited yet; ticket 08 adds the limit.
 - [ ] Lint, type check, tests and build pass.

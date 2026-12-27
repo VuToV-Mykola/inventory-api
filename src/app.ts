@@ -6,6 +6,7 @@ import {
 	createLoginRouter,
 } from "./features/auth/auth.router.js";
 import { requireSession } from "./features/auth/session-check.js";
+import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
 import type { Database } from "./shared/db/database.js";
 import { createErrorHandler, notFoundHandler } from "./shared/http/errors.js";
@@ -41,6 +42,7 @@ export function createApp({
 	// Усе, що підключено нижче, потребує сесії, навіть невідомі адреси
 	app.use(requireSession(db));
 	app.use(createAuthRouter(db, cookieSecure));
+	app.use(createEmployeesRouter(db));
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));
 

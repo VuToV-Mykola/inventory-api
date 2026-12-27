@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in and sign out; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in and sign out, and administrators register them; there are no stock features yet.
 
 ## Requirements
 
@@ -52,6 +52,19 @@ Use the same command to create another administrator when nobody can sign in.
 Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Above a limit, sign-in responds 429 even with the correct password, and the `Retry-After` header gives the number of seconds to wait. The `RateLimit` and `RateLimit-Policy` headers describe the limits. Only 401 responses count as failed sign-ins. The counters are kept in memory, so a restart clears them.
 
 Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+
+## Employees
+
+| Endpoint          | Access                 | Success                    |
+| ----------------- | ---------------------- | -------------------------- |
+| `POST /employees` | administrator          | 201, new employee          |
+| `GET /employees`  | administrator, manager | 200, one page of employees |
+
+`POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
+
+`GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+A role that does not allow the action responds 403.
 
 ## Configuration
 

@@ -1,19 +1,21 @@
-import { eq, or } from "drizzle-orm";
+import Sqlite from "better-sqlite3";
+import { asc, count, eq, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import {
 	type EmployeeInput,
 	employeeInputSchema,
 	normalizeLogin,
+	type Registration,
 } from "./employee-input.js";
 import { hashPassword } from "./password.js";
 import { type Employee, employees } from "./schema.js";
 
 async function createEmployee(
 	db: Database,
-	input: EmployeeInput,
+	input: Omit<Registration, "role">,
 	access: Pick<Employee, "role" | "confirmationExempt">,
 ) {
-	const { password, ...fields } = employeeInputSchema.parse(input);
+	const { password, ...fields } = input;
 	const passwordHash = await hashPassword(password);
 
 	return db
@@ -23,14 +25,18 @@ async function createEmployee(
 		.get();
 }
 
-export function createFirstAdministrator(db: Database, input: EmployeeInput) {
-	return createEmployee(db, input, {
+export async function createFirstAdministrator(
+	db: Database,
+	input: EmployeeInput,
+) {
+	return createEmployee(db, employeeInputSchema.parse(input), {
 		role: "administrator",
 		confirmationExempt: true,
 	});
 }
 
 const uniqueFields = ["username", "email", "phone"] as const;
+export const takenMessage = "Already taken";
 type UniqueField = (typeof uniqueFields)[number];
 
 export function isUniqueField(
@@ -48,6 +54,48 @@ export function isTaken(db: Database, field: UniqueField, value: string) {
 			.where(eq(employees[field], value))
 			.get() !== undefined
 	);
+}
+
+export async function registerEmployee(
+	db: Database,
+	{ role, ...fields }: Registration,
+) {
+	try {
+		const employee = await createEmployee(db, fields, {
+			role,
+			confirmationExempt: false,
+		});
+		return { ok: true, employee } as const;
+	} catch (error) {
+		// Не перевіряємо заздалегідь: дві одночасні реєстрації розрізняє лише база
+		if (
+			!(error instanceof Sqlite.SqliteError) ||
+			error.code !== "SQLITE_CONSTRAINT_UNIQUE"
+		) {
+			throw error;
+		}
+		// SQLite називає лише перше зайняте поле, тому перевіряємо всі
+		const takenFields = uniqueFields.filter((field) =>
+			isTaken(db, field, fields[field]),
+		);
+		return { ok: false, takenFields } as const;
+	}
+}
+
+export function listEmployees(
+	db: Database,
+	{ page, limit }: { page: number; limit: number },
+) {
+	return {
+		employees: db
+			.select()
+			.from(employees)
+			.orderBy(asc(employees.id))
+			.limit(limit)
+			.offset((page - 1) * limit)
+			.all(),
+		total: db.select({ total: count() }).from(employees).get()?.total ?? 0,
+	};
 }
 
 export function findEmployeeByLogin(db: Database, login: string) {
@@ -78,5 +126,6 @@ export function toEmployeeResponse(employee: Employee) {
 		role: employee.role,
 		emailConfirmed: employee.emailConfirmedAt !== null,
 		phoneConfirmed: employee.phoneConfirmedAt !== null,
+		active: employee.deactivatedAt === null,
 	};
 }

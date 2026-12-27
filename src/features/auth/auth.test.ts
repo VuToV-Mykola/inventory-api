@@ -1,36 +1,23 @@
 import argon2 from "argon2";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { pino } from "pino";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
+import type { DatabaseConnection } from "../../shared/db/database.js";
 import {
-	type DatabaseConnection,
-	openDatabase,
-} from "../../shared/db/database.js";
-import { createFirstAdministrator } from "../employees/employees.js";
+	administrator,
+	createTestDatabase,
+	password,
+	sessionCookie,
+	silentLogger,
+} from "../../shared/testing/test-app.js";
 import { type Employee, employees } from "../employees/schema.js";
 
-const silentLogger = pino({ level: "silent" });
-const password = "correct horse battery";
-
-let databaseNumber = 0;
 let connection: DatabaseConnection;
 let app: ReturnType<typeof createApp>;
 
 beforeEach(async () => {
-	// Окремий файл на кожен тест: базу невдалого тесту можна дослідити
-	databaseNumber += 1;
-	connection = openDatabase(`data/test/auth-${databaseNumber}.db`);
-	migrate(connection.db, { migrationsFolder: "drizzle" });
-	await createFirstAdministrator(connection.db, {
-		firstName: "Olena",
-		lastName: "Koval",
-		username: "Olena-Koval",
-		email: "Olena@Example.com",
-		phone: "+380 (67) 123-45-67",
-		password,
-	});
+	connection = await createTestDatabase("auth");
 	app = createApp({ db: connection.db, logger: silentLogger });
 });
 
@@ -44,12 +31,6 @@ function signIn(login: string, secret = password) {
 	return request(app).post("/auth/login").send({ login, password: secret });
 }
 
-// Береться вручну: supertest не надсилає Secure cookie через звичайний HTTP
-function sessionCookie(response: request.Response) {
-	const header = response.get("Set-Cookie")?.[0] ?? "";
-	return header.split(";")[0] ?? "";
-}
-
 function get(path: string, cookie: string) {
 	return request(app).get(path).set("Cookie", cookie);
 }
@@ -58,18 +39,6 @@ function get(path: string, cookie: string) {
 function setTime(time: string) {
 	vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
 }
-
-const administrator = {
-	id: 1,
-	firstName: "Olena",
-	lastName: "Koval",
-	username: "olena-koval",
-	email: "olena@example.com",
-	phone: "+380671234567",
-	role: "administrator",
-	emailConfirmed: false,
-	phoneConfirmed: false,
-};
 
 describe("sign-in", () => {
 	test("returns the current employee", async () => {

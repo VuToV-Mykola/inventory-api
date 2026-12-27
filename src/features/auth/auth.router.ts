@@ -3,7 +3,7 @@ import { type CookieOptions, Router } from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Database } from "../../shared/db/database.js";
-import { HttpError } from "../../shared/http/errors.js";
+import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import {
 	findEmployeeByLogin,
 	toEmployeeResponse,
@@ -39,18 +39,7 @@ export function createLoginRouter({
 	// limitSignIns також розбирає тіло запиту
 	router.post("/auth/login", ...limitSignIns(logger), async (req, res) => {
 		const body = loginSchema.safeParse(req.body ?? {});
-		if (!body.success) {
-			throw new HttpError(
-				400,
-				"Invalid request",
-				Object.fromEntries(
-					body.error.issues
-						// Порожній шлях означає, що саме тіло не є об'єктом
-						.filter((issue) => issue.path.length > 0)
-						.map((issue) => [issue.path.join("."), issue.message]),
-				),
-			);
-		}
+		if (!body.success) throw invalidRequest(body.error);
 
 		const { login, password } = body.data;
 		const employee = findEmployeeByLogin(db, login);
