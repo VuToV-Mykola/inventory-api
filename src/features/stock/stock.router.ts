@@ -3,6 +3,8 @@ import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
 import { requireRole } from "../auth/role-check.js";
+import { keyHeader, newMovementSchema } from "./movement-input.js";
+import { recordMovement, toMovementResponse } from "./movements.js";
 import { newProductSchema } from "./product-input.js";
 import {
 	addProduct,
@@ -13,6 +15,29 @@ import {
 
 function productNotFound() {
 	return new HttpError(404, "Product not found");
+}
+
+type RefusedRecording = Extract<
+	ReturnType<typeof recordMovement>,
+	{ ok: false }
+>;
+
+function movementError(refusal: RefusedRecording) {
+	switch (refusal.reason) {
+		case "employee is deactivated":
+			return new HttpError(401, "Unauthorized");
+		case "unknown product":
+			return productNotFound();
+		case "used key":
+			return new HttpError(
+				409,
+				`${keyHeader} was already used for a different movement`,
+			);
+		case "invalid quantity":
+			return new HttpError(400, "Invalid request", {
+				quantity: refusal.message,
+			});
+	}
 }
 
 export function createStockRouter(db: Database) {
@@ -58,6 +83,32 @@ export function createStockRouter(db: Database) {
 		if (!product) throw productNotFound();
 		res.json(toProductResponse(product));
 	});
+
+	router.post(
+		"/products/:id/receipts",
+		requireRole("manager", "worker"),
+		json(),
+		(req, res) => {
+			const productId = parseId(req.params.id, productNotFound);
+			// Ключ перевіряємо разом із тілом, щоб назвати всі помилки одразу
+			const input = newMovementSchema.safeParse({
+				...req.body,
+				[keyHeader]: req.get(keyHeader),
+			});
+			if (!input.success) throw invalidRequest(input.error);
+
+			const recording = recordMovement(db, {
+				productId,
+				employeeId: res.locals.employee.id,
+				type: "receipt",
+				input: input.data,
+			});
+			if (!recording.ok) throw movementError(recording);
+			res
+				.status(recording.repeated ? 200 : 201)
+				.json(toMovementResponse(recording.recorded));
+		},
+	);
 
 	return router;
 }
