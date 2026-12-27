@@ -9,16 +9,31 @@ import {
 	recordMovement,
 	toMovementResponse,
 } from "./movements.js";
-import { newProductSchema } from "./product-input.js";
+import { newProductSchema, productChangeSchema } from "./product-input.js";
 import {
 	addProduct,
+	changeProduct,
 	findProduct,
 	listProducts,
+	takenNameMessage,
 	toProductResponse,
 } from "./products.js";
 
 function productNotFound() {
 	return new HttpError(404, "Product not found");
+}
+
+type RefusedChange = Extract<ReturnType<typeof changeProduct>, { ok: false }>;
+
+function changeError(refusal: RefusedChange) {
+	switch (refusal.reason) {
+		case "employee is deactivated":
+			return new HttpError(401, "Unauthorized");
+		case "unknown product":
+			return productNotFound();
+		case "refused fields":
+			return new HttpError(409, "Product cannot be changed", refusal.fields);
+	}
 }
 
 type RefusedRecording = Extract<
@@ -66,7 +81,7 @@ export function createStockRouter(db: Database) {
 			if (!addition.ok) {
 				throw addition.reason === "taken name"
 					? new HttpError(409, "Product already exists", {
-							name: "Already taken",
+							name: takenNameMessage,
 						})
 					: new HttpError(401, "Unauthorized");
 			}
@@ -91,6 +106,25 @@ export function createStockRouter(db: Database) {
 		if (!product) throw productNotFound();
 		res.json(toProductResponse(product));
 	});
+
+	router.patch(
+		"/products/:id",
+		requireRole("administrator", "manager"),
+		json(),
+		(req, res) => {
+			const id = parseId(req.params.id, productNotFound);
+			const body = productChangeSchema.safeParse(req.body ?? {});
+			if (!body.success) throw invalidRequest(body.error);
+
+			const change = changeProduct(db, {
+				id,
+				employeeId: res.locals.employee.id,
+				change: body.data,
+			});
+			if (!change.ok) throw changeError(change);
+			res.json(toProductResponse(change.product));
+		},
+	);
 
 	// Правила для обох типів однакові, крім перевірки залишку в recordMovement
 	for (const [path, type] of [

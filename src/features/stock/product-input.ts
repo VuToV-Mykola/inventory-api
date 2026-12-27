@@ -19,5 +19,19 @@ export const newProductSchema = z.object({
 	),
 });
 
+export const productChangeSchema = newProductSchema
+	.partial()
+	.superRefine(({ name, unit }, context) => {
+		if (name !== undefined || unit !== undefined) return;
+		for (const field of ["name", "unit"]) {
+			context.addIssue({
+				code: "custom",
+				path: [field],
+				message: "Name or unit is required",
+			});
+		}
+	});
+
 // Дані, які вже пройшли перевірку
 export type NewProduct = z.output<typeof newProductSchema>;
+export type ProductChange = z.output<typeof productChangeSchema>;

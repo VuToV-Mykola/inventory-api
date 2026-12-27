@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add and correct products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -113,17 +113,20 @@ A role that does not allow the action responds 403.
 
 ## Products
 
-| Endpoint            | Access                 | Success                   |
-| ------------------- | ---------------------- | ------------------------- |
-| `POST /products`    | administrator, manager | 201, new product          |
-| `GET /products`     | all roles              | 200, one page of products |
-| `GET /products/:id` | all roles              | 200, product              |
+| Endpoint              | Access                 | Success                   |
+| --------------------- | ---------------------- | ------------------------- |
+| `POST /products`      | administrator, manager | 201, new product          |
+| `GET /products`       | all roles              | 200, one page of products |
+| `GET /products/:id`   | all roles              | 200, product              |
+| `PATCH /products/:id` | administrator, manager | 200, product              |
 
 A product has `id`, `sku`, `name`, `unit`, `archived` and `stock`. `stock` is the stock level: all receipts minus all issues, calculated from the recorded [movements](#movements). It is never negative. Products cannot be archived yet, so `archived` is always `false`.
 
 `POST /products` takes JSON with `name`, 1 to 200 characters after trimming, and `unit` (`piece`, `kilogram`, `litre` or `metre`), both required. Invalid data responds 400 and names the fields in `error.fields`. The API assigns the SKU from the id, for example `P-000001`, and ignores `sku` in the request.
 
 Two products cannot have the same name. Names that differ only in letter case, extra spaces or Unicode form count as the same, in Cyrillic as well as in Latin. A taken name responds 409 and names `name` in `error.fields`. The product keeps the name as entered, without spaces at the ends.
+
+`PATCH /products/:id` takes JSON with `name`, `unit` or both, under the same rules as addition. The name can be corrected at any time, and the unit only until the first movement; after that a different unit responds 409 and names `unit` in `error.fields`, even if the stock level is 0. The current unit is always accepted. When one part of the request is refused, nothing changes. The SKU stays the same.
 
 `GET /products` returns `products`, `page`, `limit` and `total`, the number of all products, in the order in which they were added. The pages work like those of `GET /employees`. An unknown product responds 404.
 

@@ -1,9 +1,13 @@
 import Sqlite from "better-sqlite3";
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { isActive } from "../employees/employees.js";
-import { stockLevels } from "./movements.js";
-import { type NewProduct, normalizeText } from "./product-input.js";
+import { hasMovements, stockLevels } from "./movements.js";
+import {
+	type NewProduct,
+	normalizeText,
+	type ProductChange,
+} from "./product-input.js";
 import { type Product, products } from "./schema.js";
 
 export function addProduct(
@@ -73,6 +77,76 @@ export function listProducts(
 export function findProduct(db: Pick<Database, "select">, id: number) {
 	const found = db.select().from(products).where(eq(products.id, id)).all();
 	return withStock(db, found)[0];
+}
+
+export const takenNameMessage = "Already taken";
+
+function isNameTaken(
+	db: Pick<Database, "select">,
+	normalizedName: string,
+	exceptId: number,
+) {
+	return (
+		db
+			.select({ id: products.id })
+			.from(products)
+			.where(
+				and(
+					eq(products.normalizedName, normalizedName),
+					ne(products.id, exceptId),
+				),
+			)
+			.get() !== undefined
+	);
+}
+
+export function changeProduct(
+	db: Database,
+	{
+		id,
+		employeeId,
+		change: { name, unit },
+	}: { id: number; employeeId: number; change: ProductChange },
+) {
+	return db.transaction(
+		(tx) => {
+			if (!isActive(tx, employeeId)) {
+				return { ok: false, reason: "employee is deactivated" } as const;
+			}
+
+			const product = findProduct(tx, id);
+			if (!product) return { ok: false, reason: "unknown product" } as const;
+
+			const normalizedName =
+				name === undefined ? product.normalizedName : normalizeText(name);
+			const fields: Record<string, string> = {};
+			// Запис уже заблоковано, тому до зміни назву не займуть і рух не додадуть
+			if (isNameTaken(tx, normalizedName, id)) fields.name = takenNameMessage;
+			if (unit !== undefined && unit !== product.unit && hasMovements(tx, id)) {
+				fields.unit = "Cannot be changed after the first movement";
+			}
+			if (Object.keys(fields).length > 0) {
+				return { ok: false, reason: "refused fields", fields } as const;
+			}
+
+			const changed = tx
+				.update(products)
+				.set({
+					name: name ?? product.name,
+					normalizedName,
+					unit: unit ?? product.unit,
+				})
+				.where(eq(products.id, id))
+				.returning()
+				.get();
+			return {
+				ok: true,
+				product: { ...changed, stock: product.stock },
+			} as const;
+		},
+		// Блокує запис від початку, а не після читання працівника
+		{ behavior: "immediate" },
+	);
 }
 
 // Поля перелічено явно, щоб нормалізована назва не потрапила у відповідь

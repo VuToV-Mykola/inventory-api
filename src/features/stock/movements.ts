@@ -24,6 +24,17 @@ export function stockLevels(
 	);
 }
 
+export function hasMovements(db: Pick<Database, "select">, productId: number) {
+	return (
+		db
+			.select({ id: movements.id })
+			.from(movements)
+			.where(eq(movements.productId, productId))
+			.limit(1)
+			.get() !== undefined
+	);
+}
+
 function quantityError(unit: Product["unit"], quantity: number) {
 	if (unit === "piece") {
 		return Number.isInteger(quantity) ? undefined : "Must be a whole number";
