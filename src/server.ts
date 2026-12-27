@@ -3,6 +3,7 @@ import { pino } from "pino";
 import { createApp } from "./app.js";
 import { loadConfig } from "./shared/config/config.js";
 import { openDatabase } from "./shared/db/database.js";
+import { prepareGracefulClose } from "./shared/http/graceful-close.js";
 
 const config = loadConfig(process.env);
 const logger = pino({ level: config.logLevel });
@@ -24,6 +25,7 @@ const server = app.listen(config.port, (error?: Error) => {
 	logger.info({ port: config.port }, "Server started");
 });
 
+const closeServer = prepareGracefulClose(server);
 let stopping = false;
 
 function shutdown(signal: NodeJS.Signals) {
@@ -33,7 +35,7 @@ function shutdown(signal: NodeJS.Signals) {
 
 	logger.info({ signal }, "Server stopping");
 	// Базу закриваємо лише після того, як завершаться поточні запити
-	server.close(() => {
+	closeServer(() => {
 		connection.close();
 		logger.info("Server stopped");
 	});
