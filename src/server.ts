@@ -1,0 +1,39 @@
+import "dotenv/config";
+import { pino } from "pino";
+import { createApp } from "./app.js";
+import { loadConfig } from "./shared/config/config.js";
+import { openDatabase } from "./shared/db/database.js";
+
+const config = loadConfig(process.env);
+const logger = pino({ level: config.logLevel });
+const connection = openDatabase(config.databasePath);
+const app = createApp({ db: connection.db, logger });
+
+// Express 5 передає сюди й помилку запуску, наприклад зайнятий порт
+const server = app.listen(config.port, (error?: Error) => {
+	if (error) {
+		logger.fatal({ err: error }, "Server failed to start");
+		connection.close();
+		process.exitCode = 1;
+		return;
+	}
+	logger.info({ port: config.port }, "Server started");
+});
+
+let stopping = false;
+
+function shutdown(signal: NodeJS.Signals) {
+	// Ctrl+C під npm надсилає SIGINT двічі: повтор не має обірвати поточні запити
+	if (stopping) return;
+	stopping = true;
+
+	logger.info({ signal }, "Server stopping");
+	// Базу закриваємо лише після того, як завершаться поточні запити
+	server.close(() => {
+		connection.close();
+		logger.info("Server stopped");
+	});
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
