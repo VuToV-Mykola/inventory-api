@@ -11,7 +11,7 @@ import {
 	sql,
 } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
-import { isActive } from "../employees/employees.js";
+import { type Author, writeAsAuthor } from "../auth/role-check.js";
 import { fromThousandths, hasMovements, stockLevels } from "./movements.js";
 import {
 	type NewProduct,
@@ -23,29 +23,20 @@ import { type Product, products } from "./schema.js";
 
 export function addProduct(
 	db: Database,
-	{ employeeId, product }: { employeeId: number; product: NewProduct },
+	{ author, product }: { author: Author; product: NewProduct },
 ) {
 	try {
-		return db.transaction(
-			(tx) => {
-				// Стоїть перед записом: деактивований працівник не має дізнатися, які назви зайняті
-				if (!isActive(tx, employeeId)) {
-					return { ok: false, reason: "employee is deactivated" } as const;
-				}
-
-				const added = tx
-					.insert(products)
-					.values({ ...product, normalizedName: normalizeText(product.name) })
-					.returning()
-					.get();
-				return {
-					ok: true,
-					product: { ...added, stockThousandths: 0 },
-				} as const;
-			},
-			// Блокує запис від початку, а не після читання працівника
-			{ behavior: "immediate" },
-		);
+		return writeAsAuthor(db, author, (tx) => {
+			const added = tx
+				.insert(products)
+				.values({ ...product, normalizedName: normalizeText(product.name) })
+				.returning()
+				.get();
+			return {
+				ok: true,
+				product: { ...added, stockThousandths: 0 },
+			} as const;
+		});
 	} catch (error) {
 		// Не перевіряємо заздалегідь: два одночасні додавання розрізняє лише база.
 		// Інших унікальних полів, крім назви, товар не має
@@ -142,107 +133,78 @@ function isNameTaken(
 // Дія працівника з одним товаром
 interface ProductAction {
 	id: number;
-	employeeId: number;
+	author: Author;
 }
 
 export function changeProduct(
 	db: Database,
 	{
 		id,
-		employeeId,
+		author,
 		change: { name, unit },
 	}: ProductAction & { change: ProductChange },
 ) {
-	return db.transaction(
-		(tx) => {
-			if (!isActive(tx, employeeId)) {
-				return { ok: false, reason: "employee is deactivated" } as const;
-			}
+	return writeAsAuthor(db, author, (tx) => {
+		const product = findProduct(tx, id);
+		if (!product) return { ok: false, reason: "unknown product" } as const;
 
-			const product = findProduct(tx, id);
-			if (!product) return { ok: false, reason: "unknown product" } as const;
+		const normalizedName =
+			name === undefined ? product.normalizedName : normalizeText(name);
+		const fields: Record<string, string> = {};
+		// Запис уже заблоковано, тому до зміни назву не займуть і рух не додадуть
+		if (isNameTaken(tx, normalizedName, id)) fields.name = takenNameMessage;
+		if (unit !== undefined && unit !== product.unit && hasMovements(tx, id)) {
+			fields.unit = "Cannot be changed after the first movement";
+		}
+		if (Object.keys(fields).length > 0) {
+			return { ok: false, reason: "refused fields", fields } as const;
+		}
 
-			const normalizedName =
-				name === undefined ? product.normalizedName : normalizeText(name);
-			const fields: Record<string, string> = {};
-			// Запис уже заблоковано, тому до зміни назву не займуть і рух не додадуть
-			if (isNameTaken(tx, normalizedName, id)) fields.name = takenNameMessage;
-			if (unit !== undefined && unit !== product.unit && hasMovements(tx, id)) {
-				fields.unit = "Cannot be changed after the first movement";
-			}
-			if (Object.keys(fields).length > 0) {
-				return { ok: false, reason: "refused fields", fields } as const;
-			}
-
-			const changed = tx
-				.update(products)
-				.set({
-					name: name ?? product.name,
-					normalizedName,
-					unit: unit ?? product.unit,
-				})
-				.where(eq(products.id, id))
-				.returning()
-				.get();
-			return {
-				ok: true,
-				product: { ...changed, stockThousandths: product.stockThousandths },
-			} as const;
-		},
-		// Блокує запис від початку, а не після читання працівника
-		{ behavior: "immediate" },
-	);
+		const changed = tx
+			.update(products)
+			.set({
+				name: name ?? product.name,
+				normalizedName,
+				unit: unit ?? product.unit,
+			})
+			.where(eq(products.id, id))
+			.returning()
+			.get();
+		return {
+			ok: true,
+			product: { ...changed, stockThousandths: product.stockThousandths },
+		} as const;
+	});
 }
 
-export function archiveProduct(
-	db: Database,
-	{ id, employeeId }: ProductAction,
-) {
-	return db.transaction(
-		(tx) => {
-			if (!isActive(tx, employeeId)) {
-				return { ok: false, reason: "employee is deactivated" } as const;
-			}
+export function archiveProduct(db: Database, { id, author }: ProductAction) {
+	return writeAsAuthor(db, author, (tx) => {
+		const product = findProduct(tx, id);
+		if (!product) return { ok: false, reason: "unknown product" } as const;
+		// Повторне архівування не змінює часу першого
+		if (product.archivedAt) return { ok: true, product } as const;
+		// Запис уже заблоковано, тому до архівування залишок не зміниться
+		if (product.stockThousandths > 0) {
+			return { ok: false, reason: "product in stock" } as const;
+		}
 
-			const product = findProduct(tx, id);
-			if (!product) return { ok: false, reason: "unknown product" } as const;
-			// Повторне архівування не змінює часу першого
-			if (product.archivedAt) return { ok: true, product } as const;
-			// Запис уже заблоковано, тому до архівування залишок не зміниться
-			if (product.stockThousandths > 0) {
-				return { ok: false, reason: "product in stock" } as const;
-			}
-
-			const archivedAt = new Date();
-			tx.update(products).set({ archivedAt }).where(eq(products.id, id)).run();
-			return { ok: true, product: { ...product, archivedAt } } as const;
-		},
-		// Блокує запис від початку, а не після читання залишку
-		{ behavior: "immediate" },
-	);
+		const archivedAt = new Date();
+		tx.update(products).set({ archivedAt }).where(eq(products.id, id)).run();
+		return { ok: true, product: { ...product, archivedAt } } as const;
+	});
 }
 
-export function restoreProduct(
-	db: Database,
-	{ id, employeeId }: ProductAction,
-) {
-	return db.transaction(
-		(tx) => {
-			if (!isActive(tx, employeeId)) {
-				return { ok: false, reason: "employee is deactivated" } as const;
-			}
+export function restoreProduct(db: Database, { id, author }: ProductAction) {
+	return writeAsAuthor(db, author, (tx) => {
+		const product = findProduct(tx, id);
+		if (!product) return { ok: false, reason: "unknown product" } as const;
 
-			const product = findProduct(tx, id);
-			if (!product) return { ok: false, reason: "unknown product" } as const;
-
-			tx.update(products)
-				.set({ archivedAt: null })
-				.where(eq(products.id, id))
-				.run();
-			return { ok: true, product: { ...product, archivedAt: null } } as const;
-		},
-		{ behavior: "immediate" },
-	);
+		tx.update(products)
+			.set({ archivedAt: null })
+			.where(eq(products.id, id))
+			.run();
+		return { ok: true, product: { ...product, archivedAt: null } } as const;
+	});
 }
 
 // Поля перелічено явно, щоб нормалізована назва не потрапила у відповідь

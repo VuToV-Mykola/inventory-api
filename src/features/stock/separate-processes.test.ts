@@ -93,3 +93,34 @@ test("only one of two simultaneous issues to different servers succeeds", async 
 		expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
 	}
 }, 60_000);
+
+test("two administrators who deactivate each other on different servers leave one active", async () => {
+	const administratorIds = [1, 2] as const;
+	await shop.register("petro", "administrator");
+	const servers = await Promise.all([startServer(), startServer()]);
+
+	for (let round = 0; round < 15; round += 1) {
+		for (const id of administratorIds) shop.setDeactivatedAt(id, null);
+		const cookies = [
+			await shop.signIn("olena-koval"),
+			await shop.signIn("petro"),
+		];
+
+		const responses = await Promise.all(
+			servers.map((url, index) =>
+				fetch(`${url}/employees/${administratorIds[1 - index]}/deactivate`, {
+					method: "POST",
+					headers: { Cookie: cookies[index] ?? "" },
+				}),
+			),
+		);
+
+		expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
+		const current = await Promise.all(
+			cookies.map((cookie) =>
+				fetch(`${servers[0]}/auth/me`, { headers: { Cookie: cookie } }),
+			),
+		);
+		expect(current.map(({ status }) => status).sort()).toEqual([200, 401]);
+	}
+}, 60_000);

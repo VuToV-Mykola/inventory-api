@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { expect, vi } from "vitest";
 import { createApp } from "../../app.js";
-import { employees } from "../../features/employees/schema.js";
+import { type Employee, employees } from "../../features/employees/schema.js";
 import {
 	createTestDatabase,
 	password,
@@ -62,23 +62,39 @@ export async function startStockApp(name: string) {
 			.run();
 	}
 
+	// Жоден маршрут ще не змінює роль, тому змінюємо її в базі
+	function setRole(id: number, role: Employee["role"]) {
+		connection.db
+			.update(employees)
+			.set({ role })
+			.where(eq(employees.id, id))
+			.run();
+	}
+
 	// Між перевіркою сесії та транзакцією може виконатися інший запит.
 	// Паралельні запити потрапляють у цей момент не завжди, тому відтворюємо його підміною
-	function deactivateBeforeTransaction(id: number) {
+	function changeBeforeTransaction(change: () => void) {
 		const transaction = connection.db.transaction.bind(connection.db);
 		vi.spyOn(connection.db, "transaction").mockImplementationOnce((...args) => {
-			setDeactivatedAt(id, new Date());
+			change();
 			return transaction(...args);
 		});
+	}
+
+	function deactivateBeforeTransaction(id: number) {
+		changeBeforeTransaction(() => setDeactivatedAt(id, new Date()));
 	}
 
 	return {
 		db: connection.db,
 		app,
 		administratorCookie,
+		signIn,
 		post,
 		register,
 		setDeactivatedAt,
+		setRole,
+		changeBeforeTransaction,
 		deactivateBeforeTransaction,
 		close: async () => {
 			vi.useRealTimers();

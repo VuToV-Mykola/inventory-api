@@ -58,6 +58,17 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. With a session, an address that does not exist responds 404. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
+### Changes during a request
+
+Every request that changes employees or products or records a movement checks the session and the role again, in the same transaction as the write. If either changed while the request was in progress, nothing is written:
+
+- A session that ended for any reason, such as sign-out, deactivation, a password reset or expiry, responds 401.
+- A role that no longer allows the action responds 403. If the new role still allows it, the request succeeds.
+
+These responses come before 400, 404 and 409, also when the change happened while the request body was arriving. They do not show which usernames, contacts or product names are taken.
+
+In the code, a route that writes takes its roles from `requireRole` and its body from `jsonFromAuthor`, and writes through `writeAsAuthor`. All three are in `src/features/auth/role-check.ts`.
+
 ### Password reset
 
 `POST /auth/password-reset/request` takes JSON with `email`. It responds 202 for any well-formed address and does not wait for the email, so the response does not show who works in the shop. Only an active employee with a confirmed email receives a message. For any other address the log has the reason, without the address itself.
@@ -137,10 +148,6 @@ A role that does not allow the action responds 403.
 ### Archiving
 
 Archive a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived; otherwise the response is 409. An archived product keeps its SKU and history, can still be opened and corrected under the same rules, but a new movement of it responds 409. Restoration returns it to the usual list. Repeating either action responds 200 and changes nothing.
-
-### Deactivation during a request
-
-An employee deactivated while their request to change a product or record a movement is in progress receives 401 before any other error, and nothing changes.
 
 ## Movements
 

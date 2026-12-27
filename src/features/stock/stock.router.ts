@@ -1,9 +1,8 @@
-import { json, type RequestHandler, Router } from "express";
+import { Router } from "express";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
-import { requireRole } from "../auth/role-check.js";
-import { isActive } from "../employees/employees.js";
+import { jsonFromAuthor, requireRole } from "../auth/role-check.js";
 import { keyHeader, newMovementSchema } from "./movement-input.js";
 import {
 	listMovements,
@@ -26,19 +25,6 @@ import {
 	toProductResponse,
 } from "./products.js";
 
-function unauthorized() {
-	return new HttpError(401, "Unauthorized");
-}
-
-// Поки надходило тіло запиту, працівника могли деактивувати.
-// Без цієї перевірки він отримав би 400 або 404 замість 401
-function requireStillActive(db: Database): RequestHandler {
-	return (_req, res, next) => {
-		if (!isActive(db, res.locals.employee.id)) throw unauthorized();
-		next();
-	};
-}
-
 function productNotFound() {
 	return new HttpError(404, "Product not found");
 }
@@ -56,8 +42,6 @@ type Refusal = Extract<
 
 function refusalError(refusal: Refusal) {
 	switch (refusal.reason) {
-		case "employee is deactivated":
-			return unauthorized();
 		case "unknown product":
 			return productNotFound();
 		case "taken name":
@@ -88,20 +72,19 @@ function refusalError(refusal: Refusal) {
 
 export function createStockRouter(db: Database) {
 	const router = Router();
-	const stillActive = requireStillActive(db);
+	const parseBody = jsonFromAuthor(db);
 
 	router.post(
 		"/products",
 		requireRole("administrator", "manager"),
-		json(),
-		stillActive,
+		parseBody,
 		(req, res) => {
 			// Копія, бо тіло може бути масивом: тоді схема не назвала б полів
 			const body = newProductSchema.safeParse({ ...req.body });
 			if (!body.success) throw invalidRequest(body.error);
 
 			const addition = addProduct(db, {
-				employeeId: res.locals.employee.id,
+				author: res.locals.author,
 				product: body.data,
 			});
 			if (!addition.ok) throw refusalError(addition);
@@ -132,8 +115,7 @@ export function createStockRouter(db: Database) {
 	router.patch(
 		"/products/:id",
 		requireRole("administrator", "manager"),
-		json(),
-		stillActive,
+		parseBody,
 		(req, res) => {
 			const id = parseId(req.params.id, productNotFound);
 			const body = productChangeSchema.safeParse({ ...req.body });
@@ -141,7 +123,7 @@ export function createStockRouter(db: Database) {
 
 			const change = changeProduct(db, {
 				id,
-				employeeId: res.locals.employee.id,
+				author: res.locals.author,
 				change: body.data,
 			});
 			if (!change.ok) throw refusalError(change);
@@ -159,7 +141,7 @@ export function createStockRouter(db: Database) {
 			(req, res) => {
 				const result = change(db, {
 					id: parseId(req.params.id, productNotFound),
-					employeeId: res.locals.employee.id,
+					author: res.locals.author,
 				});
 				if (!result.ok) throw refusalError(result);
 				res.json(toProductResponse(result.product));
@@ -175,8 +157,7 @@ export function createStockRouter(db: Database) {
 		router.post(
 			`/products/:id/${path}`,
 			requireRole("manager", "worker"),
-			json(),
-			stillActive,
+			parseBody,
 			(req, res) => {
 				const productId = parseId(req.params.id, productNotFound);
 				// Ключ перевіряємо разом із тілом, щоб назвати всі помилки одразу
@@ -188,7 +169,7 @@ export function createStockRouter(db: Database) {
 
 				const recording = recordMovement(db, {
 					productId,
-					employeeId: res.locals.employee.id,
+					author: res.locals.author,
 					type,
 					input: input.data,
 				});

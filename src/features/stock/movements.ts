@@ -1,6 +1,6 @@
 import { count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
-import { isActive } from "../employees/employees.js";
+import { type Author, writeAsAuthor } from "../auth/role-check.js";
 import { employees } from "../employees/schema.js";
 import { keyHeader, type NewMovement } from "./movement-input.js";
 import { type Movement, movements, type Product, products } from "./schema.js";
@@ -92,89 +92,81 @@ export function listMovements(
 
 interface Recording {
 	productId: number;
-	employeeId: number;
+	author: Author;
 	type: Movement["type"];
 	input: NewMovement;
 }
 
 export function recordMovement(
 	db: Database,
-	{ productId, employeeId, type, input }: Recording,
+	{ productId, author, type, input }: Recording,
 ) {
 	const { quantity, comment, [keyHeader]: idempotencyKey } = input;
 
-	return db.transaction(
-		(tx) => {
-			if (!isActive(tx, employeeId)) {
-				return { ok: false, reason: "employee is deactivated" } as const;
+	return writeAsAuthor(db, author, (tx, employee) => {
+		// Стоїть перед перевіркою товару: повтор має вдатися, хоч би як товар змінився.
+		// Запис заблоковано, тому другий одночасний запит уже побачить рух першого
+		const earlier = selectMovements(tx)
+			.where(eq(movements.idempotencyKey, idempotencyKey))
+			.get();
+		if (earlier) {
+			const { movement } = earlier;
+			const same =
+				movement.employeeId === employee.id &&
+				movement.productId === productId &&
+				movement.type === type &&
+				fromThousandths(movement.thousandths) === quantity &&
+				movement.comment === comment;
+			return same
+				? ({ ok: true, repeated: true, recorded: earlier } as const)
+				: ({ ok: false, reason: "used key" } as const);
+		}
+
+		const product = tx
+			.select()
+			.from(products)
+			.where(eq(products.id, productId))
+			.get();
+		if (!product) return { ok: false, reason: "unknown product" } as const;
+
+		const message = quantityError(product.unit, quantity);
+		if (message) {
+			return { ok: false, reason: "invalid quantity", message } as const;
+		}
+
+		if (product.archivedAt) {
+			return { ok: false, reason: "archived product" } as const;
+		}
+
+		if (type === "issue") {
+			// Запис уже заблоковано, тому інша видача не зменшить залишок до запису цієї
+			const available = stockLevels(tx, [productId]).get(productId) ?? 0;
+			if (toThousandths(quantity) > available) {
+				return {
+					ok: false,
+					reason: "insufficient stock",
+					available: fromThousandths(available),
+				} as const;
 			}
+		}
 
-			// Стоїть перед перевіркою товару: повтор має вдатися, хоч би як товар змінився.
-			// Запис заблоковано, тому другий одночасний запит уже побачить рух першого
-			const earlier = selectMovements(tx)
-				.where(eq(movements.idempotencyKey, idempotencyKey))
-				.get();
-			if (earlier) {
-				const { movement } = earlier;
-				const same =
-					movement.employeeId === employeeId &&
-					movement.productId === productId &&
-					movement.type === type &&
-					fromThousandths(movement.thousandths) === quantity &&
-					movement.comment === comment;
-				return same
-					? ({ ok: true, repeated: true, recorded: earlier } as const)
-					: ({ ok: false, reason: "used key" } as const);
-			}
-
-			const product = tx
-				.select()
-				.from(products)
-				.where(eq(products.id, productId))
-				.get();
-			if (!product) return { ok: false, reason: "unknown product" } as const;
-
-			const message = quantityError(product.unit, quantity);
-			if (message) {
-				return { ok: false, reason: "invalid quantity", message } as const;
-			}
-
-			if (product.archivedAt) {
-				return { ok: false, reason: "archived product" } as const;
-			}
-
-			if (type === "issue") {
-				// Запис уже заблоковано, тому інша видача не зменшить залишок до запису цієї
-				const available = stockLevels(tx, [productId]).get(productId) ?? 0;
-				if (toThousandths(quantity) > available) {
-					return {
-						ok: false,
-						reason: "insufficient stock",
-						available: fromThousandths(available),
-					} as const;
-				}
-			}
-
-			const { id } = tx
-				.insert(movements)
-				.values({
-					productId,
-					type,
-					thousandths: toThousandths(quantity),
-					comment,
-					employeeId,
-					createdAt: new Date(),
-					idempotencyKey,
-				})
-				.returning({ id: movements.id })
-				.get();
-			const recorded = selectMovements(tx).where(eq(movements.id, id)).get();
-			if (!recorded) throw new Error("Recorded movement not found");
-			return { ok: true, repeated: false, recorded } as const;
-		},
-		// Блокує запис від початку, а не після першого читання
-		{ behavior: "immediate" },
-	);
+		const { id } = tx
+			.insert(movements)
+			.values({
+				productId,
+				type,
+				thousandths: toThousandths(quantity),
+				comment,
+				employeeId: employee.id,
+				createdAt: new Date(),
+				idempotencyKey,
+			})
+			.returning({ id: movements.id })
+			.get();
+		const recorded = selectMovements(tx).where(eq(movements.id, id)).get();
+		if (!recorded) throw new Error("Recorded movement not found");
+		return { ok: true, repeated: false, recorded } as const;
+	});
 }
 
 export function toMovementResponse({
