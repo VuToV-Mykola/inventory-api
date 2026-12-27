@@ -166,7 +166,7 @@ export function changeEmployee(
 	db: Database,
 	{ id, author, change }: EmployeeAction & { change: EmployeeChange },
 ) {
-	return writeAsAuthor(db, author, (tx) => {
+	return writeAsAuthor(db, author, (tx, administrator) => {
 		const employee = tx
 			.select()
 			.from(employees)
@@ -180,6 +180,15 @@ export function changeEmployee(
 			if (value === undefined || value === employee[field]) continue;
 			// Запис уже заблоковано, тому між перевіркою і зміною значення не займуть
 			if (isTaken(tx, field, value)) fields[field] = takenMessage;
+		}
+		// Автор кожної зміни лишається активним адміністратором, тому в крамниці
+		// завжди є хоча б один. Власна незмінена роль не є зміною
+		if (
+			id === administrator.id &&
+			change.role !== undefined &&
+			change.role !== employee.role
+		) {
+			fields.role = "You cannot change your own role";
 		}
 		if (Object.keys(fields).length > 0) {
 			return { ok: false, reason: "refused fields", fields } as const;

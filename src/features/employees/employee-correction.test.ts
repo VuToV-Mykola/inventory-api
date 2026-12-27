@@ -115,6 +115,8 @@ test.each([
 		{ phone: "+380 (50) 999-88-77" },
 		{ phone: "+380509998877", phoneConfirmed: false },
 	],
+	[{ role: "administrator" }, { role: "administrator" }],
+	[{ role: "manager" }, { role: "manager" }],
 	[
 		{
 			firstName: "Pavlo",
@@ -122,6 +124,7 @@ test.each([
 			username: "pavlo",
 			email: "new@example.com",
 			phone: "+380509998877",
+			role: "manager",
 		},
 		{
 			firstName: "Pavlo",
@@ -131,6 +134,7 @@ test.each([
 			emailConfirmed: false,
 			phone: "+380509998877",
 			phoneConfirmed: false,
+			role: "manager",
 		},
 	],
 ])("changes only what is sent: %j", async (changes, expected) => {
@@ -142,34 +146,37 @@ test.each([
 	expect(await listed(1)).toEqual(administrator);
 });
 
-const correctable = ["firstName", "lastName", "username", "email", "phone"];
+const correctable = [
+	"firstName",
+	"lastName",
+	"username",
+	"email",
+	"phone",
+	"role",
+];
 
 // Кожне тіло у власному масиві, бо сам масив [] test.each розгорнув би в аргументи
-test.each([
-	[{}],
-	[{ role: "manager" }],
-	[{ password, active: false }],
-	[[]],
-	[["firstName"]],
-])("needs at least one of the fields: %j", async (changes) => {
-	const response = await correct(2, changes);
+test.each([[{}], [{ password, active: false }], [[]], [["firstName"]]])(
+	"needs at least one of the fields: %j",
+	async (changes) => {
+		const response = await correct(2, changes);
 
-	expect(response.status).toBe(400);
-	expect(response.body).toEqual({
-		error: {
-			message: "Invalid request",
-			fields: Object.fromEntries(
-				correctable.map((field) => [field, "At least one field is required"]),
-			),
-		},
-	});
-});
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			error: {
+				message: "Invalid request",
+				fields: Object.fromEntries(
+					correctable.map((field) => [field, "At least one field is required"]),
+				),
+			},
+		});
+	},
+);
 
 test("ignores other fields", async () => {
 	const response = await correct(2, {
 		firstName: "Pavlo",
 		id: 7,
-		role: "administrator",
 		password: "another secret passphrase",
 		active: false,
 		emailConfirmed: false,
@@ -188,6 +195,7 @@ test("names every invalid field and changes nothing", async () => {
 		username: "1petro",
 		email: "petro",
 		phone: "0501112233",
+		role: "owner",
 	});
 	const one = await correct(2, { firstName: "Pavlo", username: null });
 
@@ -205,6 +213,7 @@ test("changes nothing when the values are equal after normalization", async () =
 		username: "PETRO",
 		email: " PETRO@example.com ",
 		phone: "+38 050 111 22 33",
+		role: "worker",
 	});
 
 	expect(response.status).toBe(200);
@@ -337,6 +346,7 @@ test("other changes and an equal email keep the code", async () => {
 		username: "marta",
 		email: "MARIA@example.com",
 		phone: "+380509998877",
+		role: "worker",
 	});
 
 	expect(response.status).toBe(200);
@@ -351,6 +361,7 @@ test("other changes and an equal email keep the reset link", async () => {
 		username: "pavlo",
 		email: "PETRO@example.com",
 		phone: "+380509998877",
+		role: "manager",
 	});
 
 	expect(response.status).toBe(200);
@@ -363,13 +374,18 @@ test("corrects a deactivated employee and does not return access", async () => {
 		.set("Cookie", administratorCookie);
 	expect(deactivation.status).toBe(200);
 
-	const response = await correct(2, { lastName: "Koval", username: "pavlo" });
+	const response = await correct(2, {
+		lastName: "Koval",
+		username: "pavlo",
+		role: "manager",
+	});
 
 	expect(response.status).toBe(200);
 	expect(response.body).toEqual({
 		...petro,
 		lastName: "Koval",
 		username: "pavlo",
+		role: "manager",
 		active: false,
 	});
 	expect((await login("pavlo")).status).toBe(401);
@@ -384,9 +400,99 @@ test("administrators correct their own data and keep their access", async () => 
 		phone: "+380509998877",
 	};
 
-	const response = await correct(administrator.id, changes);
+	// Власна незмінена роль не заважає зберегти повну форму
+	const response = await correct(administrator.id, {
+		...changes,
+		role: "administrator",
+	});
 
 	expect(response.status).toBe(200);
 	expect(response.body).toEqual({ ...administrator, ...changes });
 	expect(await listed(administrator.id)).toEqual(response.body);
+});
+
+test.each([
+	["alone", { role: "manager" }, {}],
+	["with allowed changes", { role: "worker", firstName: "Olha" }, {}],
+	[
+		"with taken fields",
+		{
+			role: "manager",
+			username: maria.username,
+			email: maria.email,
+			phone: maria.phone,
+		},
+		{
+			username: "Already taken",
+			email: "Already taken",
+			phone: "Already taken",
+		},
+	],
+])(
+	"administrators cannot change their own role: %s",
+	async (_name, changes, takenFields) => {
+		await register(maria);
+
+		const response = await correct(administrator.id, changes);
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: {
+				message: "Employee cannot be changed",
+				fields: { ...takenFields, role: "You cannot change your own role" },
+			},
+		});
+		expect(await listed(administrator.id)).toEqual(administrator);
+	},
+);
+
+test.each(["manager", "worker"])(
+	"the role %s cannot change a role, also its own",
+	async (role) => {
+		await register({ ...maria, role });
+		const cookie = await signIn("maria");
+
+		for (const id of [2, 3]) {
+			const response = await correct(id, { role: "administrator" }, cookie);
+
+			expect(response.status).toBe(403);
+			expect(response.body).toEqual({
+				error: { message: "Your role does not allow this action" },
+			});
+		}
+		expect(await listed(2)).toEqual(petro);
+		expect((await listed(3)).role).toBe(role);
+	},
+);
+
+test("a new role takes effect in the current session", async () => {
+	const listEmployees = () =>
+		request(app).get("/employees").set("Cookie", petroCookie);
+	const correctMaria = () => correct(3, { firstName: "Marta" }, petroCookie);
+	await register(maria);
+	expect((await listEmployees()).status).toBe(403);
+
+	expect((await correct(2, { role: "administrator" })).status).toBe(200);
+	expect((await listEmployees()).status).toBe(200);
+	expect((await correctMaria()).status).toBe(200);
+
+	expect((await correct(2, { role: "manager" })).status).toBe(200);
+	expect((await listEmployees()).status).toBe(200);
+	expect((await correctMaria()).status).toBe(403);
+
+	expect((await correct(2, { role: "worker" })).status).toBe(200);
+	expect((await listEmployees()).status).toBe(403);
+	const me = await request(app).get("/auth/me").set("Cookie", petroCookie);
+	expect(me.status).toBe(200);
+	expect(me.body).toEqual(petro);
+});
+
+test("the correction of contacts still ignores the role", async () => {
+	const response = await request(app)
+		.patch("/employees/2/contacts")
+		.set("Cookie", administratorCookie)
+		.send({ email: petro.email, role: "manager" });
+
+	expect(response.status).toBe(200);
+	expect(response.body).toEqual(petro);
 });

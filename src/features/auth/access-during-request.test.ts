@@ -108,6 +108,14 @@ async function changeWhileSending(
 	}
 }
 
+async function changeMariaRole(role: string) {
+	const response = await request(shop.app)
+		.patch(`/employees/${mariaId}`)
+		.set("Cookie", shop.administratorCookie)
+		.send({ role });
+	expect(response.status).toBe(200);
+}
+
 // Усе, що могли б змінити запити Марії. Її власний запис змінює сам тест
 async function shopState() {
 	const paths = [
@@ -207,7 +215,7 @@ describe("a change while the body arrives comes before every other error", () =>
 			const before = await shopState();
 
 			const response = await changeWhileSending(
-				() => shop.setRole(mariaId, refused),
+				() => changeMariaRole(refused),
 				method,
 				path,
 				body,
@@ -390,7 +398,7 @@ describe("a new role that still allows the action", () => {
 		"does not refuse the request: from %s to %s, %s",
 		async (from, to, path, body) => {
 			const whileSending = await changeWhileSending(
-				() => shop.setRole(mariaId, to),
+				() => changeMariaRole(to),
 				"POST",
 				path,
 				JSON.stringify(body),

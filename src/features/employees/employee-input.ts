@@ -63,7 +63,7 @@ export const registrationSchema = employeeInputSchema.extend({
 	),
 });
 
-const correctableFields = employeeInputSchema.omit({ password: true });
+const correctableFields = registrationSchema.omit({ password: true });
 
 export const employeeChangeSchema = correctableFields
 	.partial()

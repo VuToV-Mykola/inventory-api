@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data, change their roles and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -113,9 +113,13 @@ To set up the email service and the Telegram bot, see [Service setup](docs/servi
 
 `GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
 
-`PATCH /employees/:id` takes JSON with any of `firstName`, `lastName`, `username`, `email` and `phone`, under the same rules as registration. At least one of them is required, and other fields are ignored. Only the fields that were sent change, and a value equal to the current one changes nothing. Invalid data responds 400. A username, email or phone number of another employee responds 409, and `error.fields` names every taken field; then nothing changes.
+`PATCH /employees/:id` takes JSON with any of `firstName`, `lastName`, `username`, `email`, `phone` and `role`, under the same rules as registration. At least one of them is required, and other fields are ignored. Only the fields that were sent change, and a value equal to the current one changes nothing. Invalid data responds 400. A username, email or phone number of another employee responds 409, and so does a change of the administrator's own role. `error.fields` names every refused field; then nothing changes.
 
-A new username does not end the employee's sessions. The next sign-in needs it or a contact, and the old username is free at once. A changed contact follows the rules of the next endpoint. The data of a deactivated employee can be corrected too, and this does not return their access.
+A new username does not end the employee's sessions. The next sign-in needs it or a contact, and the old username is free at once. A changed contact follows the rules of the next endpoint. The data of a deactivated employee, including the role, can be corrected too, and this does not return their access.
+
+A new role takes effect at once, also in the employee's current sessions: the next request can use a gained permission and receives 403 for a lost one. The sessions continue, and confirmation codes and password reset links keep working.
+
+The shop always keeps at least one active administrator. Administrators can neither change their own role nor deactivate themselves, and every change checks in its transaction that its author is still an active administrator. When two administrators change each other's role or deactivate each other at the same time, only the first change succeeds. Administrators can send their own current role together with other changes.
 
 `PATCH /employees/:id/contacts` takes JSON with `email`, `phone` or both, under the same rules as registration. A changed contact becomes unconfirmed, and the code sent to the old value stops working. A value equal to the current one changes nothing. The employee's sessions keep working, and the next sign-in needs the new contact or the username. A contact that belongs to another employee responds 409 and names the field in `error.fields`; then neither contact changes. The contacts of a deactivated employee can be corrected too.
 

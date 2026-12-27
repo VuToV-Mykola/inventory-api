@@ -62,7 +62,7 @@ export async function startStockApp(name: string) {
 			.run();
 	}
 
-	// Жоден маршрут ще не змінює роль, тому змінюємо її в базі
+	// Змінює роль у базі, бо changeBeforeTransaction приймає лише синхронну зміну
 	function setRole(id: number, role: Employee["role"]) {
 		connection.db
 			.update(employees)
