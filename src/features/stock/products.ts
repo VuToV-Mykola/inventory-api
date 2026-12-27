@@ -12,7 +12,7 @@ import {
 } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { isActive } from "../employees/employees.js";
-import { hasMovements, stockLevels } from "./movements.js";
+import { fromThousandths, hasMovements, stockLevels } from "./movements.js";
 import {
 	type NewProduct,
 	normalizeText,
@@ -38,7 +38,10 @@ export function addProduct(
 					.values({ ...product, normalizedName: normalizeText(product.name) })
 					.returning()
 					.get();
-				return { ok: true, product: { ...added, stock: 0 } } as const;
+				return {
+					ok: true,
+					product: { ...added, stockThousandths: 0 },
+				} as const;
 			},
 			// Блокує запис від початку, а не після читання працівника
 			{ behavior: "immediate" },
@@ -56,16 +59,25 @@ export function addProduct(
 	}
 }
 
-// Текст уже нормалізовано. Не LIKE: для нього % і _ є шаблонами.
-// SKU не зберігається, тому збираємо його так само, як toProductResponse, але малими літерами
+// SKU обчислюється з id і не зберігається. Довший id не обрізається
+const skuPrefix = "P-";
+const skuDigits = 6;
+
+function skuOf({ id }: Product) {
+	return skuPrefix + String(id).padStart(skuDigits, "0");
+}
+
+// Той самий SKU для пошуку в базі: малими літерами, як і нормалізований текст
+const searchableSku = sql`${skuPrefix.toLowerCase()} || printf(${`%0${skuDigits}d`}, ${products.id})`;
+
+// Текст уже нормалізовано. Не LIKE: для нього % і _ є шаблонами
 function contains(text: string) {
 	return or(
 		sql`instr(${products.normalizedName}, ${text}) > 0`,
-		sql`instr('p-' || printf('%06d', ${products.id}), ${text}) > 0`,
+		sql`instr(${searchableSku}, ${text}) > 0`,
 	);
 }
 
-// Залишок у тисячних частках, як і кількості рухів
 function withStock(db: Pick<Database, "select">, found: Product[]) {
 	const levels = stockLevels(
 		db,
@@ -73,7 +85,7 @@ function withStock(db: Pick<Database, "select">, found: Product[]) {
 	);
 	return found.map((product) => ({
 		...product,
-		stock: levels.get(product.id) ?? 0,
+		stockThousandths: levels.get(product.id) ?? 0,
 	}));
 }
 
@@ -127,13 +139,19 @@ function isNameTaken(
 	);
 }
 
+// Дія працівника з одним товаром
+interface ProductAction {
+	id: number;
+	employeeId: number;
+}
+
 export function changeProduct(
 	db: Database,
 	{
 		id,
 		employeeId,
 		change: { name, unit },
-	}: { id: number; employeeId: number; change: ProductChange },
+	}: ProductAction & { change: ProductChange },
 ) {
 	return db.transaction(
 		(tx) => {
@@ -168,7 +186,7 @@ export function changeProduct(
 				.get();
 			return {
 				ok: true,
-				product: { ...changed, stock: product.stock },
+				product: { ...changed, stockThousandths: product.stockThousandths },
 			} as const;
 		},
 		// Блокує запис від початку, а не після читання працівника
@@ -176,14 +194,9 @@ export function changeProduct(
 	);
 }
 
-interface ArchiveChange {
-	id: number;
-	employeeId: number;
-}
-
 export function archiveProduct(
 	db: Database,
-	{ id, employeeId }: ArchiveChange,
+	{ id, employeeId }: ProductAction,
 ) {
 	return db.transaction(
 		(tx) => {
@@ -196,7 +209,7 @@ export function archiveProduct(
 			// Повторне архівування не змінює часу першого
 			if (product.archivedAt) return { ok: true, product } as const;
 			// Запис уже заблоковано, тому до архівування залишок не зміниться
-			if (product.stock > 0) {
+			if (product.stockThousandths > 0) {
 				return { ok: false, reason: "product in stock" } as const;
 			}
 
@@ -211,7 +224,7 @@ export function archiveProduct(
 
 export function restoreProduct(
 	db: Database,
-	{ id, employeeId }: ArchiveChange,
+	{ id, employeeId }: ProductAction,
 ) {
 	return db.transaction(
 		(tx) => {
@@ -233,14 +246,15 @@ export function restoreProduct(
 }
 
 // Поля перелічено явно, щоб нормалізована назва не потрапила у відповідь
-export function toProductResponse(product: Product & { stock: number }) {
+export function toProductResponse(
+	product: Product & { stockThousandths: number },
+) {
 	return {
 		id: product.id,
-		// Обчислюється з id і не зберігається
-		sku: `P-${String(product.id).padStart(6, "0")}`,
+		sku: skuOf(product),
 		name: product.name,
 		unit: product.unit,
 		archived: product.archivedAt !== null,
-		stock: product.stock / 1000,
+		stock: fromThousandths(product.stockThousandths),
 	};
 }

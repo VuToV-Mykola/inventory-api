@@ -1,21 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createApp } from "../../app.js";
-import type { DatabaseConnection } from "../../shared/db/database.js";
-import { startContactServices } from "../../shared/testing/contact-services.js";
-import {
-	createTestDatabase,
-	password,
-	sessionCookie,
-	silentLogger,
-} from "../../shared/testing/test-app.js";
-import { employees } from "../employees/schema.js";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { startStockApp } from "../../shared/testing/stock-app.js";
 
-let connection: DatabaseConnection;
-let services: Awaited<ReturnType<typeof startContactServices>>;
-let app: ReturnType<typeof createApp>;
+let shop: Awaited<ReturnType<typeof startStockApp>>;
+let app: typeof shop.app;
 let administratorCookie: string;
 let workerCookie: string;
 
@@ -26,61 +15,14 @@ const sugar = 1;
 const cups = 2;
 
 beforeEach(async () => {
-	connection = await createTestDatabase("movements");
-	services = await startContactServices(connection.db);
-	app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
-	administratorCookie = await signIn("olena-koval");
-	await register("petro", "worker");
-	workerCookie = await signInConfirmed("petro");
+	shop = await startStockApp("movements");
+	({ app, administratorCookie } = shop);
+	workerCookie = await shop.registerConfirmed("petro", "worker");
 	await add({ name: "Цукор", unit: "kilogram" });
 	await add({ name: "Чашка", unit: "piece" });
 });
 
-afterEach(async () => {
-	vi.restoreAllMocks();
-	await services.close();
-	connection.close();
-});
-
-async function signIn(login: string) {
-	const response = await request(app)
-		.post("/auth/login")
-		.send({ login, password });
-	expect(response.status).toBe(200);
-	return sessionCookie(response);
-}
-
-async function signInConfirmed(login: string) {
-	const cookie = await signIn(login);
-	await services.confirmContacts(app, cookie);
-	return cookie;
-}
-
-async function register(username: "petro" | "maria", role: string) {
-	const person = {
-		petro: { ...petro, phone: "+380501112233" },
-		maria: {
-			firstName: "Maria",
-			lastName: "Shevchenko",
-			phone: "+380502223344",
-		},
-	}[username];
-	const response = await request(app)
-		.post("/employees")
-		.set("Cookie", administratorCookie)
-		.send({
-			...person,
-			username,
-			email: `${username}@example.com`,
-			role,
-			password,
-		});
-	expect(response.status).toBe(201);
-}
+afterEach(() => shop.close());
 
 async function add(product: object) {
 	const response = await request(app)
@@ -122,23 +64,6 @@ async function stockOf(product: number) {
 		.set("Cookie", administratorCookie);
 	expect(response.status).toBe(200);
 	return response.body.stock;
-}
-
-function setDeactivatedAt(id: number, deactivatedAt: Date | null) {
-	connection.db
-		.update(employees)
-		.set({ deactivatedAt })
-		.where(eq(employees.id, id))
-		.run();
-}
-
-// Між перевіркою сесії та транзакцією може виконатися інший запит
-function deactivatePetroBeforeTransaction() {
-	const transaction = connection.db.transaction.bind(connection.db);
-	vi.spyOn(connection.db, "transaction").mockImplementationOnce((...args) => {
-		setDeactivatedAt(petro.id, new Date());
-		return transaction(...args);
-	});
 }
 
 describe("receipt", () => {
@@ -279,8 +204,7 @@ describe("receipt", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		await register("maria", "manager");
-		const cookie = await signInConfirmed("maria");
+		const cookie = await shop.registerConfirmed("maria", "manager");
 
 		const response = await receive(cups, { quantity: 1 }, { cookie });
 
@@ -307,8 +231,7 @@ describe("receipt", () => {
 	});
 
 	test("needs a session and confirmed contacts", async () => {
-		await register("maria", "worker");
-		const cookie = await signIn("maria");
+		const cookie = await shop.register("maria", "worker");
 
 		const anonymous = await receive(cups, { quantity: 1 }, { cookie: "" });
 		const unconfirmed = await receive(cups, { quantity: 1 }, { cookie });
@@ -334,7 +257,7 @@ describe("receipt", () => {
 	test.each([cups, 99])(
 		"is refused when the employee has just been deactivated: product %i",
 		async (product) => {
-			deactivatePetroBeforeTransaction();
+			shop.deactivateBeforeTransaction(petro.id);
 
 			const response = await receive(product, { quantity: 1 });
 
@@ -420,8 +343,7 @@ describe("repeated request", () => {
 	);
 
 	test("is refused with a different author", async () => {
-		await register("maria", "manager");
-		const cookie = await signInConfirmed("maria");
+		const cookie = await shop.registerConfirmed("maria", "manager");
 		const key = randomUUID();
 		await receive(cups, { quantity: 2 }, { key });
 
@@ -463,7 +385,7 @@ describe("repeated request", () => {
 	test("is refused when the employee has just been deactivated", async () => {
 		const key = randomUUID();
 		await receive(cups, { quantity: 1 }, { key });
-		deactivatePetroBeforeTransaction();
+		shop.deactivateBeforeTransaction(petro.id);
 
 		const response = await receive(cups, { quantity: 1 }, { key });
 
@@ -640,8 +562,7 @@ describe("issue", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		await register("maria", "manager");
-		const cookie = await signInConfirmed("maria");
+		const cookie = await shop.registerConfirmed("maria", "manager");
 		await receive(cups, { quantity: 1 });
 
 		const response = await issue(cups, { quantity: 1 }, { cookie });
@@ -677,7 +598,7 @@ describe("issue", () => {
 		"is refused when the employee has just been deactivated: quantity %i",
 		async (quantity) => {
 			await receive(cups, { quantity: 1 });
-			deactivatePetroBeforeTransaction();
+			shop.deactivateBeforeTransaction(petro.id);
 
 			const response = await issue(cups, { quantity });
 

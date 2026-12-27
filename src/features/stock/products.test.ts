@@ -1,70 +1,19 @@
-import { eq } from "drizzle-orm";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createApp } from "../../app.js";
-import type { DatabaseConnection } from "../../shared/db/database.js";
-import { startContactServices } from "../../shared/testing/contact-services.js";
-import {
-	administrator,
-	createTestDatabase,
-	password,
-	sessionCookie,
-	silentLogger,
-} from "../../shared/testing/test-app.js";
-import { employees } from "../employees/schema.js";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { startStockApp } from "../../shared/testing/stock-app.js";
+import { administrator } from "../../shared/testing/test-app.js";
+import { products } from "./schema.js";
 
-let connection: DatabaseConnection;
-let services: Awaited<ReturnType<typeof startContactServices>>;
-let app: ReturnType<typeof createApp>;
+let shop: Awaited<ReturnType<typeof startStockApp>>;
+let app: typeof shop.app;
 let administratorCookie: string;
 
 beforeEach(async () => {
-	connection = await createTestDatabase("products");
-	services = await startContactServices(connection.db);
-	app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
-	administratorCookie = await signIn("olena-koval");
+	shop = await startStockApp("products");
+	({ app, administratorCookie } = shop);
 });
 
-afterEach(async () => {
-	vi.restoreAllMocks();
-	await services.close();
-	connection.close();
-});
-
-async function signIn(login: string) {
-	const response = await request(app)
-		.post("/auth/login")
-		.send({ login, password });
-	expect(response.status).toBe(200);
-	return sessionCookie(response);
-}
-
-async function registerPetro(role: string) {
-	const response = await request(app)
-		.post("/employees")
-		.set("Cookie", administratorCookie)
-		.send({
-			firstName: "Petro",
-			lastName: "Bondar",
-			username: "petro",
-			email: "petro@example.com",
-			phone: "+380501112233",
-			role,
-			password,
-		});
-	expect(response.status).toBe(201);
-	return signIn("petro");
-}
-
-async function registerConfirmedPetro(role: string) {
-	const cookie = await registerPetro(role);
-	await services.confirmContacts(app, cookie);
-	return cookie;
-}
+afterEach(() => shop.close());
 
 function add(product: object, cookie = administratorCookie) {
 	return request(app).post("/products").set("Cookie", cookie).send(product);
@@ -102,6 +51,25 @@ describe("addition", () => {
 		const response = await add({ name: "Сіль", unit: "piece" });
 
 		expect(response.body).toMatchObject({ id: 2, sku: "P-000002" });
+	});
+
+	// Мільйон товарів через API не додати, тому попередній id задаємо в базі
+	test("does not cut an SKU longer than 6 digits", async () => {
+		shop.db
+			.insert(products)
+			.values({
+				id: 1_234_566,
+				name: "Сіль",
+				normalizedName: "сіль",
+				unit: "piece",
+			})
+			.run();
+
+		const response = await add(sugar);
+
+		expect(response.body.sku).toBe("P-1234567");
+		const found = await list("?search=p-1234567");
+		expect(found.body.products).toEqual([response.body]);
 	});
 
 	test("names every missing field", async () => {
@@ -189,13 +157,16 @@ describe("addition", () => {
 	});
 
 	test("is allowed for a manager", async () => {
-		const cookie = await registerConfirmedPetro("manager");
+		const cookie = await shop.registerConfirmed("petro", "manager");
 
 		expect((await add(sugar, cookie)).status).toBe(201);
 	});
 
 	test("is refused for a worker", async () => {
-		const response = await add(sugar, await registerConfirmedPetro("worker"));
+		const response = await add(
+			sugar,
+			await shop.registerConfirmed("petro", "worker"),
+		);
 
 		expect(response.status).toBe(403);
 		expect(response.body).toEqual({
@@ -203,37 +174,22 @@ describe("addition", () => {
 		});
 	});
 
-	// Між перевіркою сесії та транзакцією може виконатися інший запит.
 	// Друга назва зайнята: 401 має бути раніше за 409
 	test.each(["Сіль", "Цукор"])(
 		"is refused when the employee has just been deactivated: %s",
 		async (name) => {
 			await add(sugar);
-			const transaction = connection.db.transaction.bind(connection.db);
-			vi.spyOn(connection.db, "transaction").mockImplementationOnce(
-				(...args) => {
-					setDeactivatedAt(new Date());
-					return transaction(...args);
-				},
-			);
+			shop.deactivateBeforeTransaction(administrator.id);
 
 			const response = await add({ name, unit: "piece" });
 
 			expect(response.status).toBe(401);
 			expect(response.body).toEqual({ error: { message: "Unauthorized" } });
-			setDeactivatedAt(null);
+			shop.setDeactivatedAt(administrator.id, null);
 			expect((await list()).body.total).toBe(1);
 		},
 	);
 });
-
-function setDeactivatedAt(deactivatedAt: Date | null) {
-	connection.db
-		.update(employees)
-		.set({ deactivatedAt })
-		.where(eq(employees.id, administrator.id))
-		.run();
-}
 
 describe("product list", () => {
 	test("is empty at first", async () => {
@@ -314,7 +270,7 @@ describe("access", () => {
 		"the role %s can view products",
 		async (role) => {
 			await add(sugar);
-			const cookie = await registerConfirmedPetro(role);
+			const cookie = await shop.registerConfirmed("petro", role);
 
 			expect((await list("", cookie)).body.products).toEqual([addedSugar]);
 			expect((await open(1, cookie)).body).toEqual(addedSugar);
@@ -329,7 +285,7 @@ describe("access", () => {
 		"needs a session and confirmed contacts: %s %s",
 		async (method, path) => {
 			await add(sugar);
-			const cookie = await registerPetro("manager");
+			const cookie = await shop.register("petro", "manager");
 
 			const anonymous = await request(app)[method](path);
 			const unconfirmed = await request(app)

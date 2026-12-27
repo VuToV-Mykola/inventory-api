@@ -2,21 +2,11 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createApp } from "../../app.js";
-import type { DatabaseConnection } from "../../shared/db/database.js";
-import { startContactServices } from "../../shared/testing/contact-services.js";
-import {
-	createTestDatabase,
-	password,
-	sessionCookie,
-	silentLogger,
-} from "../../shared/testing/test-app.js";
-import { employees } from "../employees/schema.js";
+import { startStockApp } from "../../shared/testing/stock-app.js";
 import { products } from "./schema.js";
 
-let connection: DatabaseConnection;
-let services: Awaited<ReturnType<typeof startContactServices>>;
-let app: ReturnType<typeof createApp>;
+let shop: Awaited<ReturnType<typeof startStockApp>>;
+let app: typeof shop.app;
 let administratorCookie: string;
 let managerCookie: string;
 
@@ -34,57 +24,15 @@ const sugar = {
 const salt = { ...sugar, id: 2, sku: "P-000002", name: "Сіль" };
 
 beforeEach(async () => {
-	connection = await createTestDatabase("product-archiving");
-	services = await startContactServices(connection.db);
-	app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
-	administratorCookie = await signIn("olena-koval");
-	managerCookie = await register("maria", "manager", "+380502223344");
-	await services.confirmContacts(app, managerCookie);
+	shop = await startStockApp("product-archiving");
+	({ app, administratorCookie } = shop);
+	managerCookie = await shop.registerConfirmed("maria", "manager");
 	for (const { name, unit } of [sugar, salt]) {
-		await post("/products", managerCookie, { name, unit });
+		await shop.post("/products", managerCookie, { name, unit });
 	}
 });
 
-afterEach(async () => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-	await services.close();
-	connection.close();
-});
-
-async function signIn(login: string) {
-	const response = await request(app)
-		.post("/auth/login")
-		.send({ login, password });
-	expect(response.status).toBe(200);
-	return sessionCookie(response);
-}
-
-async function post(path: string, cookie: string, body: object) {
-	const response = await request(app)
-		.post(path)
-		.set("Cookie", cookie)
-		.set("Idempotency-Key", randomUUID())
-		.send(body);
-	expect(response.status).toBe(201);
-}
-
-async function register(username: string, role: string, phone: string) {
-	await post("/employees", administratorCookie, {
-		firstName: "Maria",
-		lastName: "Shevchenko",
-		username,
-		email: `${username}@example.com`,
-		phone,
-		role,
-		password,
-	});
-	return signIn(username);
-}
+afterEach(() => shop.close());
 
 function correct(id: number | string, changes: object, cookie = managerCookie) {
 	return request(app)
@@ -137,7 +85,7 @@ async function names(query = "") {
 
 // API не показує часу архівування
 function archivedAt(id: number) {
-	return connection.db
+	return shop.db
 		.select({ archivedAt: products.archivedAt })
 		.from(products)
 		.where(eq(products.id, id))
@@ -238,7 +186,7 @@ test.each([
 });
 
 test("counts pages of archived products only", async () => {
-	await post("/products", managerCookie, { name: "Мед", unit: "piece" });
+	await shop.post("/products", managerCookie, { name: "Мед", unit: "piece" });
 	await archive(1);
 	await archive(3);
 
@@ -336,10 +284,10 @@ describe.each(["archive", "restore"] as const)("%s", (action) => {
 	test("is refused for a worker, without confirmed contacts and without a session", async () => {
 		if (action === "restore") await archive(1);
 		const before = (await get("/products/1")).body;
-		const workerCookie = await register("petro", "worker", "+380501112233");
+		const workerCookie = await shop.register("petro", "worker");
 
 		const unconfirmed = await change(1, action, workerCookie);
-		await services.confirmContacts(app, workerCookie);
+		await shop.confirmContacts(workerCookie);
 		const worker = await change(1, action, workerCookie);
 		const anonymous = await change(1, action, "");
 
@@ -364,23 +312,12 @@ describe.each(["archive", "restore"] as const)("%s", (action) => {
 		},
 	);
 
-	// Між перевіркою сесії та транзакцією може виконатися інший запит
 	test.each([1, 99])(
 		"is refused when the employee has just been deactivated: product %i",
 		async (id) => {
 			if (action === "restore") await archive(1);
 			const before = (await get("/products/1")).body;
-			const transaction = connection.db.transaction.bind(connection.db);
-			vi.spyOn(connection.db, "transaction").mockImplementationOnce(
-				(...args) => {
-					connection.db
-						.update(employees)
-						.set({ deactivatedAt: new Date() })
-						.where(eq(employees.id, managerId))
-						.run();
-					return transaction(...args);
-				},
-			);
+			shop.deactivateBeforeTransaction(managerId);
 
 			const response = await change(id, action);
 

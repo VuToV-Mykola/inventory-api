@@ -29,35 +29,31 @@ function productNotFound() {
 	return new HttpError(404, "Product not found");
 }
 
-type RefusedChange = Extract<
-	ReturnType<typeof changeProduct | typeof archiveProduct>,
+type Refusal = Extract<
+	ReturnType<
+		| typeof addProduct
+		| typeof changeProduct
+		| typeof archiveProduct
+		| typeof restoreProduct
+		| typeof recordMovement
+	>,
 	{ ok: false }
 >;
 
-function changeError(refusal: RefusedChange) {
+function refusalError(refusal: Refusal) {
 	switch (refusal.reason) {
 		case "employee is deactivated":
 			return new HttpError(401, "Unauthorized");
 		case "unknown product":
 			return productNotFound();
+		case "taken name":
+			return new HttpError(409, "Product already exists", {
+				name: takenNameMessage,
+			});
 		case "refused fields":
 			return new HttpError(409, "Product cannot be changed", refusal.fields);
 		case "product in stock":
 			return new HttpError(409, "Product is still in stock");
-	}
-}
-
-type RefusedRecording = Extract<
-	ReturnType<typeof recordMovement>,
-	{ ok: false }
->;
-
-function movementError(refusal: RefusedRecording) {
-	switch (refusal.reason) {
-		case "employee is deactivated":
-			return new HttpError(401, "Unauthorized");
-		case "unknown product":
-			return productNotFound();
 		case "used key":
 			return new HttpError(
 				409,
@@ -91,13 +87,7 @@ export function createStockRouter(db: Database) {
 				employeeId: res.locals.employee.id,
 				product: body.data,
 			});
-			if (!addition.ok) {
-				throw addition.reason === "taken name"
-					? new HttpError(409, "Product already exists", {
-							name: takenNameMessage,
-						})
-					: new HttpError(401, "Unauthorized");
-			}
+			if (!addition.ok) throw refusalError(addition);
 			res.status(201).json(toProductResponse(addition.product));
 		},
 	);
@@ -136,7 +126,7 @@ export function createStockRouter(db: Database) {
 				employeeId: res.locals.employee.id,
 				change: body.data,
 			});
-			if (!change.ok) throw changeError(change);
+			if (!change.ok) throw refusalError(change);
 			res.json(toProductResponse(change.product));
 		},
 	);
@@ -153,7 +143,7 @@ export function createStockRouter(db: Database) {
 					id: parseId(req.params.id, productNotFound),
 					employeeId: res.locals.employee.id,
 				});
-				if (!result.ok) throw changeError(result);
+				if (!result.ok) throw refusalError(result);
 				res.json(toProductResponse(result.product));
 			},
 		);
@@ -183,7 +173,7 @@ export function createStockRouter(db: Database) {
 					type,
 					input: input.data,
 				});
-				if (!recording.ok) throw movementError(recording);
+				if (!recording.ok) throw refusalError(recording);
 				res
 					.status(recording.repeated ? 200 : 201)
 					.json(toMovementResponse(recording.recorded));

@@ -41,13 +41,18 @@ function quantityError(unit: Product["unit"], quantity: number) {
 	}
 	// Не остача від quantity * 1000: для 1.005 добуток не цілий.
 	// Ділення повертає те саме число лише тоді, коли зайвих знаків не було
-	return toThousandths(quantity) / 1000 === quantity
+	return fromThousandths(toThousandths(quantity)) === quantity
 		? undefined
 		: "Must have at most 3 decimal places";
 }
 
 function toThousandths(quantity: number) {
 	return Math.round(quantity * 1000);
+}
+
+// Одне ділення дає найближче до десяткового запису число, тому 300 стає саме 0.3
+export function fromThousandths(thousandths: number) {
+	return thousandths / 1000;
 }
 
 // Автор потрібен у відповіді, тому рух завжди читаємо разом із ним
@@ -115,7 +120,7 @@ export function recordMovement(
 					movement.employeeId === employeeId &&
 					movement.productId === productId &&
 					movement.type === type &&
-					movement.thousandths / 1000 === quantity &&
+					fromThousandths(movement.thousandths) === quantity &&
 					movement.comment === comment;
 				return same
 					? ({ ok: true, repeated: true, recorded: earlier } as const)
@@ -145,7 +150,7 @@ export function recordMovement(
 					return {
 						ok: false,
 						reason: "insufficient stock",
-						available: available / 1000,
+						available: fromThousandths(available),
 					} as const;
 				}
 			}
@@ -179,7 +184,7 @@ export function toMovementResponse({
 	return {
 		id: movement.id,
 		type: movement.type,
-		quantity: movement.thousandths / 1000,
+		quantity: fromThousandths(movement.thousandths),
 		comment: movement.comment,
 		createdAt: movement.createdAt.toISOString(),
 		employee,

@@ -1,19 +1,10 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createApp } from "../../app.js";
-import type { DatabaseConnection } from "../../shared/db/database.js";
-import { startContactServices } from "../../shared/testing/contact-services.js";
-import {
-	createTestDatabase,
-	password,
-	sessionCookie,
-	silentLogger,
-} from "../../shared/testing/test-app.js";
+import { startStockApp } from "../../shared/testing/stock-app.js";
 
-let connection: DatabaseConnection;
-let services: Awaited<ReturnType<typeof startContactServices>>;
-let app: ReturnType<typeof createApp>;
+let shop: Awaited<ReturnType<typeof startStockApp>>;
+let app: typeof shop.app;
 let administratorCookie: string;
 let workerCookie: string;
 
@@ -22,72 +13,30 @@ const sugar = 1;
 const cups = 2;
 
 beforeEach(async () => {
-	connection = await createTestDatabase("movement-history");
-	services = await startContactServices(connection.db);
-	app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
-	administratorCookie = await signIn("olena-koval");
-	workerCookie = await register("petro", "worker", "+380501112233");
-	await services.confirmContacts(app, workerCookie);
-	await post("/products", administratorCookie, {
+	shop = await startStockApp("movement-history");
+	({ app, administratorCookie } = shop);
+	workerCookie = await shop.registerConfirmed("petro", "worker");
+	await shop.post("/products", administratorCookie, {
 		name: "Цукор",
 		unit: "kilogram",
 	});
-	await post("/products", administratorCookie, {
+	await shop.post("/products", administratorCookie, {
 		name: "Чашка",
 		unit: "piece",
 	});
 });
 
-afterEach(async () => {
-	vi.useRealTimers();
-	await services.close();
-	connection.close();
-});
-
-async function signIn(login: string) {
-	const response = await request(app)
-		.post("/auth/login")
-		.send({ login, password });
-	expect(response.status).toBe(200);
-	return sessionCookie(response);
-}
-
-async function post(path: string, cookie: string, body: object) {
-	const response = await request(app)
-		.post(path)
-		.set("Cookie", cookie)
-		.set("Idempotency-Key", randomUUID())
-		.send(body);
-	expect(response.status).toBe(201);
-	return response.body;
-}
-
-async function register(username: string, role: string, phone: string) {
-	await post("/employees", administratorCookie, {
-		firstName: "Petro",
-		lastName: "Bondar",
-		username,
-		email: `${username}@example.com`,
-		phone,
-		role,
-		password,
-	});
-	return signIn(username);
-}
+afterEach(() => shop.close());
 
 function receive(product: number, quantity: number, comment?: string) {
-	return post(`/products/${product}/receipts`, workerCookie, {
+	return shop.post(`/products/${product}/receipts`, workerCookie, {
 		quantity,
 		comment,
 	});
 }
 
 function issue(product: number, quantity: number, comment?: string) {
-	return post(`/products/${product}/issues`, workerCookie, {
+	return shop.post(`/products/${product}/issues`, workerCookie, {
 		quantity,
 		comment,
 	});
@@ -101,13 +50,13 @@ function history(product: number | string, query = "", cookie = workerCookie) {
 
 test("shows receipts and issues like the responses to their recording, newest first", async () => {
 	const receipt = await receive(sugar, 1.005, "Rynok");
-	const sale = await issue(sugar, 0.5);
+	const issued = await issue(sugar, 0.5);
 
 	const response = await history(sugar);
 
 	expect(response.status).toBe(200);
 	expect(response.body).toEqual({
-		movements: [sale, receipt],
+		movements: [issued, receipt],
 		page: 1,
 		limit: 20,
 		total: 2,
@@ -193,8 +142,7 @@ test("keeps the author without contacts after their deactivation", async () => {
 
 test("is available to every role", async () => {
 	await receive(cups, 1);
-	const managerCookie = await register("maria", "manager", "+380502223344");
-	await services.confirmContacts(app, managerCookie);
+	const managerCookie = await shop.registerConfirmed("maria", "manager");
 
 	for (const cookie of [administratorCookie, managerCookie, workerCookie]) {
 		const response = await history(cups, "", cookie);
@@ -204,7 +152,7 @@ test("is available to every role", async () => {
 });
 
 test("needs a session and confirmed contacts", async () => {
-	const unconfirmedCookie = await register("maria", "manager", "+380502223344");
+	const unconfirmedCookie = await shop.register("maria", "manager");
 
 	expect((await history(cups, "", "")).status).toBe(401);
 	expect((await history(cups, "", unconfirmedCookie)).status).toBe(403);
