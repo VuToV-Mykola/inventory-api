@@ -10,12 +10,12 @@
 
 ## Acceptance criteria
 
-- [ ] The current password is required. A wrong one responds 400 with a message for that field, not 401.
-- [ ] The new password follows the same rules as at registration.
-- [ ] The session used for the change keeps working. All other sessions of the employee end.
-- [ ] The old password no longer works, and the new one does.
-- [ ] A sign-in with the old password that is in progress during the change does not create a session.
-- [ ] Lint, type check, tests and build pass.
+- [x] The current password is required. A wrong one responds 400 with a message for that field, not 401.
+- [x] The new password follows the same rules as at registration.
+- [x] The session used for the change keeps working. All other sessions of the employee end.
+- [x] The old password no longer works, and the new one does.
+- [x] A sign-in with the old password that is in progress during the change does not create a session.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 

@@ -10,14 +10,14 @@
 
 ## Acceptance criteria
 
-- [ ] Deactivation sets the deactivation time and deletes all of the employee's sessions in one transaction.
-- [ ] A deactivated employee who enters the correct password receives the same 401 as for a wrong password. The reason is only in the log.
-- [ ] Activation allows sign-in again. Old cookies stay invalid, and confirmed contacts stay confirmed.
-- [ ] An administrator who deactivates themselves receives 409. An unknown employee responds 404.
-- [ ] Repeating either action succeeds and changes nothing.
-- [ ] When two administrators deactivate each other at the same time, one of them stays active.
-- [ ] Managers and workers receive 403.
-- [ ] Lint, type check, tests and build pass.
+- [x] Deactivation sets the deactivation time and deletes all of the employee's sessions in one transaction.
+- [x] A deactivated employee who enters the correct password receives the same 401 as for a wrong password. The reason is only in the log.
+- [x] Activation allows sign-in again. Old cookies stay invalid, and confirmed contacts stay confirmed.
+- [x] An administrator who deactivates themselves receives 409. An unknown employee responds 404.
+- [x] Repeating either action succeeds and changes nothing.
+- [x] When two administrators deactivate each other at the same time, one of them stays active.
+- [x] Managers and workers receive 403.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 

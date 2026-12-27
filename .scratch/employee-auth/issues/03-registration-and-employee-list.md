@@ -10,14 +10,14 @@
 
 ## Acceptance criteria
 
-- [ ] An administrator registers an employee with all required fields and any of the three roles. The response has no password hash.
-- [ ] Invalid data responds 400 with a message for each invalid field.
-- [ ] A taken username, email or phone number responds 409 and names the field, including when two registrations arrive at the same time.
-- [ ] Usernames, emails, phone numbers and passwords follow the rules in the spec. The command and registration share the same validation.
-- [ ] The list contains all employees, in pages chosen with `page` and `limit`, and shows the role, whether each contact is confirmed, and whether the employee is active.
-- [ ] Managers can read the list but not register. Workers can do neither. A missing role responds 403.
-- [ ] New employees have unconfirmed contacts and are not exempt. Their access is not limited yet; ticket 08 adds the limit.
-- [ ] Lint, type check, tests and build pass.
+- [x] An administrator registers an employee with all required fields and any of the three roles. The response has no password hash.
+- [x] Invalid data responds 400 with a message for each invalid field.
+- [x] A taken username, email or phone number responds 409 and names the field, including when two registrations arrive at the same time.
+- [x] Usernames, emails, phone numbers and passwords follow the rules in the spec. The command and registration share the same validation.
+- [x] The list contains all employees, in pages chosen with `page` and `limit`, and shows the role, whether each contact is confirmed, and whether the employee is active.
+- [x] Managers can read the list but not register. Workers can do neither. A missing role responds 403.
+- [x] New employees have unconfirmed contacts and are not exempt. Their access is not limited yet; ticket 08 adds the limit.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 

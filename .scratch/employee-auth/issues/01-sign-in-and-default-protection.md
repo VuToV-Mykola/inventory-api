@@ -10,18 +10,18 @@
 
 ## Acceptance criteria
 
-- [ ] The command asks for all employee fields, does not display the password, and does not accept it as an argument. It names a field that is invalid or already taken.
-- [ ] The command works from the source and from the compiled build. The administrator it creates has unconfirmed contacts and is exempt from the contact confirmation limit.
-- [ ] The employee and session tables match the data model in the spec, including the confirmation times, the exemption and the deactivation time, so later tickets do not have to fill in existing records. The migration is generated.
-- [ ] Sign-in works with each of the three identifiers, in any letter case and with common phone formatting.
-- [ ] An unknown login and a wrong password give the same 401, and a hash is verified in both cases.
-- [ ] When a session is created, the same transaction checks that the employee is active and that the password hash has not changed since it was verified.
-- [ ] The database holds only the hash of the session token. The cookie has the attributes from the spec, and `COOKIE_SECURE` controls `Secure`.
-- [ ] A session stops working after sign-out and after seven days. Signing out does not affect other sessions. A sign-in deletes expired sessions.
-- [ ] Without a session every address except health and sign-in responds 401, including unknown ones. With a session an unknown address responds 404. The existing unknown-route test is updated.
-- [ ] The request log contains no session token and no password.
-- [ ] The README and the example environment file describe the command, the migration step and the new variable.
-- [ ] Lint, type check, tests and build pass.
+- [x] The command asks for all employee fields, does not display the password, and does not accept it as an argument. It names a field that is invalid or already taken.
+- [x] The command works from the source and from the compiled build. The administrator it creates has unconfirmed contacts and is exempt from the contact confirmation limit.
+- [x] The employee and session tables match the data model in the spec, including the confirmation times, the exemption and the deactivation time, so later tickets do not have to fill in existing records. The migration is generated.
+- [x] Sign-in works with each of the three identifiers, in any letter case and with common phone formatting.
+- [x] An unknown login and a wrong password give the same 401, and a hash is verified in both cases.
+- [x] When a session is created, the same transaction checks that the employee is active and that the password hash has not changed since it was verified.
+- [x] The database holds only the hash of the session token. The cookie has the attributes from the spec, and `COOKIE_SECURE` controls `Secure`.
+- [x] A session stops working after sign-out and after seven days. Signing out does not affect other sessions. A sign-in deletes expired sessions.
+- [x] Without a session every address except health and sign-in responds 401, including unknown ones. With a session an unknown address responds 404. The existing unknown-route test is updated.
+- [x] The request log contains no session token and no password.
+- [x] The README and the example environment file describe the command, the migration step and the new variable.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 
