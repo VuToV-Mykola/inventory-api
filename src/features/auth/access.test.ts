@@ -110,6 +110,7 @@ const product = { name: "Чашка", unit: "piece" };
 const actions = {
 	"list employees": ["get", "/employees", {}],
 	"register an employee": ["post", "/employees", maria],
+	"correct an employee": ["patch", "/employees/1", { firstName: "Olha" }],
 	"correct contacts": [
 		"patch",
 		"/employees/1/contacts",
@@ -124,6 +125,7 @@ const actions = {
 test.each([
 	["administrator", "list employees", 200],
 	["administrator", "register an employee", 201],
+	["administrator", "correct an employee", 200],
 	["administrator", "correct contacts", 200],
 	["administrator", "deactivate an employee", 200],
 	["administrator", "activate an employee", 200],
@@ -131,6 +133,7 @@ test.each([
 	["administrator", "record a receipt", 403],
 	["manager", "list employees", 200],
 	["manager", "register an employee", 403],
+	["manager", "correct an employee", 403],
 	["manager", "correct contacts", 403],
 	["manager", "deactivate an employee", 403],
 	["manager", "activate an employee", 403],
@@ -138,6 +141,7 @@ test.each([
 	["manager", "record a receipt", 201],
 	["worker", "list employees", 403],
 	["worker", "register an employee", 403],
+	["worker", "correct an employee", 403],
 	["worker", "correct contacts", 403],
 	["worker", "deactivate an employee", 403],
 	["worker", "activate an employee", 403],

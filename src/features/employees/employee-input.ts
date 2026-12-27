@@ -63,6 +63,22 @@ export const registrationSchema = employeeInputSchema.extend({
 	),
 });
 
+const correctableFields = employeeInputSchema.omit({ password: true });
+
+export const employeeChangeSchema = correctableFields
+	.partial()
+	.superRefine((change, context) => {
+		// Інших полів тут уже немає: схема їх відкинула
+		if (Object.keys(change).length > 0) return;
+		for (const field of Object.keys(correctableFields.shape)) {
+			context.addIssue({
+				code: "custom",
+				path: [field],
+				message: "At least one field is required",
+			});
+		}
+	});
+
 export const contactChangeSchema = employeeInputSchema
 	.pick({ email: true, phone: true })
 	.partial()
@@ -101,4 +117,4 @@ export type EmployeeInput = z.input<typeof employeeInputSchema>;
 
 // Дані, які вже пройшли перевірку і нормалізацію
 export type Registration = z.output<typeof registrationSchema>;
-export type ContactChange = z.output<typeof contactChangeSchema>;
+export type EmployeeChange = z.output<typeof employeeChangeSchema>;

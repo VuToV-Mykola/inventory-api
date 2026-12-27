@@ -14,7 +14,7 @@ import {
 	findSessionEmployee,
 } from "../auth/sessions.js";
 import {
-	type ContactChange,
+	type EmployeeChange,
 	type EmployeeInput,
 	employeeInputSchema,
 	normalizeLogin,
@@ -161,9 +161,10 @@ export function activateEmployee(db: Database, { id, author }: EmployeeAction) {
 	});
 }
 
-export function changeContacts(
+// Обслуговує і виправлення даних, і окреме виправлення контактів
+export function changeEmployee(
 	db: Database,
-	{ id, author, contacts }: EmployeeAction & { contacts: ContactChange },
+	{ id, author, change }: EmployeeAction & { change: EmployeeChange },
 ) {
 	return writeAsAuthor(db, author, (tx) => {
 		const employee = tx
@@ -173,31 +174,32 @@ export function changeContacts(
 			.get();
 		if (!employee) return { ok: false, reason: "unknown employee" } as const;
 
-		const changes = contactTypes.flatMap((contact) => {
-			const value = contacts[contact];
-			return value === undefined || value === employee[contact]
-				? []
-				: [{ contact, value }];
-		});
-		// Запис уже заблоковано, тому між перевіркою і зміною контакт не займуть
-		const takenFields = changes
-			.filter(({ contact, value }) => isTaken(tx, contact, value))
-			.map(({ contact }) => contact);
-		if (takenFields.length > 0) {
-			return { ok: false, reason: "taken contact", takenFields } as const;
+		const fields: Record<string, string> = {};
+		for (const field of uniqueFields) {
+			const value = change[field];
+			if (value === undefined || value === employee[field]) continue;
+			// Запис уже заблоковано, тому між перевіркою і зміною значення не займуть
+			if (isTaken(tx, field, value)) fields[field] = takenMessage;
+		}
+		if (Object.keys(fields).length > 0) {
+			return { ok: false, reason: "refused fields", fields } as const;
 		}
 
-		let corrected = employee;
-		for (const { contact, value } of changes) {
-			corrected = tx
-				.update(employees)
-				.set({ [contact]: value, [confirmedAtFields[contact]]: null })
-				.where(eq(employees.id, id))
-				.returning()
-				.get();
+		// Надіслані поля пишемо одним записом. Рівне значення контакту нічого не скидає
+		const values: Partial<Employee> = { ...change };
+		for (const contact of contactTypes) {
+			const value = change[contact];
+			if (value === undefined || value === employee[contact]) continue;
+			values[confirmedAtFields[contact]] = null;
 			deleteConfirmationCode(tx, id, contact);
 			if (contact === "email") deletePasswordReset(tx, id);
 		}
+		const corrected = tx
+			.update(employees)
+			.set(values)
+			.where(eq(employees.id, id))
+			.returning()
+			.get();
 		return { ok: true, employee: corrected } as const;
 	});
 }

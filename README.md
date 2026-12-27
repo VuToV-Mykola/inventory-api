@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -104,6 +104,7 @@ To set up the email service and the Telegram bot, see [Service setup](docs/servi
 | -------------------------------- | ---------------------- | -------------------------- |
 | `POST /employees`                | administrator          | 201, new employee          |
 | `GET /employees`                 | administrator, manager | 200, one page of employees |
+| `PATCH /employees/:id`           | administrator          | 200, employee              |
 | `PATCH /employees/:id/contacts`  | administrator          | 200, employee              |
 | `POST /employees/:id/deactivate` | administrator          | 200, employee              |
 | `POST /employees/:id/activate`   | administrator          | 200, employee              |
@@ -111,6 +112,10 @@ To set up the email service and the Telegram bot, see [Service setup](docs/servi
 `POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
 
 `GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+`PATCH /employees/:id` takes JSON with any of `firstName`, `lastName`, `username`, `email` and `phone`, under the same rules as registration. At least one of them is required, and other fields are ignored. Only the fields that were sent change, and a value equal to the current one changes nothing. Invalid data responds 400. A username, email or phone number of another employee responds 409, and `error.fields` names every taken field; then nothing changes.
+
+A new username does not end the employee's sessions. The next sign-in needs it or a contact, and the old username is free at once. A changed contact follows the rules of the next endpoint. The data of a deactivated employee can be corrected too, and this does not return their access.
 
 `PATCH /employees/:id/contacts` takes JSON with `email`, `phone` or both, under the same rules as registration. A changed contact becomes unconfirmed, and the code sent to the old value stops working. A value equal to the current one changes nothing. The employee's sessions keep working, and the next sign-in needs the new contact or the username. A contact that belongs to another employee responds 409 and names the field in `error.fields`; then neither contact changes. The contacts of a deactivated employee can be corrected too.
 

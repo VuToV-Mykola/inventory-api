@@ -3,10 +3,14 @@ import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
 import { jsonFromAuthor, requireRole } from "../auth/role-check.js";
-import { contactChangeSchema, registrationSchema } from "./employee-input.js";
+import {
+	contactChangeSchema,
+	employeeChangeSchema,
+	registrationSchema,
+} from "./employee-input.js";
 import {
 	activateEmployee,
-	changeContacts,
+	changeEmployee,
 	deactivateEmployee,
 	listEmployees,
 	registerEmployee,
@@ -100,6 +104,30 @@ export function createEmployeesRouter(db: Database) {
 	);
 
 	router.patch(
+		"/employees/:id",
+		requireRole("administrator"),
+		parseBody,
+		(req, res) => {
+			const id = employeeId(req.params.id);
+			// Копія перетворює масив на об'єкт, тому відповідь називає поля і для нього
+			const body = employeeChangeSchema.safeParse({ ...req.body });
+			if (!body.success) throw invalidRequest(body.error);
+
+			const change = changeEmployee(db, {
+				id,
+				author: res.locals.author,
+				change: body.data,
+			});
+			if (!change.ok) {
+				throw change.reason === "refused fields"
+					? new HttpError(409, "Employee cannot be changed", change.fields)
+					: employeeNotFound();
+			}
+			res.json(toEmployeeResponse(change.employee));
+		},
+	);
+
+	router.patch(
 		"/employees/:id/contacts",
 		requireRole("administrator"),
 		parseBody,
@@ -108,14 +136,14 @@ export function createEmployeesRouter(db: Database) {
 			const body = contactChangeSchema.safeParse(req.body ?? {});
 			if (!body.success) throw invalidRequest(body.error);
 
-			const change = changeContacts(db, {
+			const change = changeEmployee(db, {
 				id,
 				author: res.locals.author,
-				contacts: body.data,
+				change: body.data,
 			});
 			if (!change.ok) {
-				throw change.reason === "taken contact"
-					? takenError("Contact already taken", change.takenFields)
+				throw change.reason === "refused fields"
+					? new HttpError(409, "Contact already taken", change.fields)
 					: employeeNotFound();
 			}
 			res.json(toEmployeeResponse(change.employee));
