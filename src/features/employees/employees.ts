@@ -23,17 +23,15 @@ import {
 import { hashPassword, verifyPassword } from "./password.js";
 import { type Employee, employees } from "./schema.js";
 
-async function createEmployee(
-	db: Database,
-	input: Omit<Registration, "role">,
-	access: Pick<Employee, "role" | "confirmationExempt">,
+// Приймає і транзакцію, тому пароль хешують заздалегідь: вона синхронна
+function insertEmployee(
+	db: Pick<Database, "insert">,
+	employee: Omit<Registration, "password"> &
+		Pick<Employee, "passwordHash" | "confirmationExempt">,
 ) {
-	const { password, ...fields } = input;
-	const passwordHash = await hashPassword(password);
-
 	return db
 		.insert(employees)
-		.values({ ...fields, ...access, passwordHash, createdAt: new Date() })
+		.values({ ...employee, createdAt: new Date() })
 		.returning()
 		.get();
 }
@@ -42,7 +40,10 @@ export async function createFirstAdministrator(
 	db: Database,
 	input: EmployeeInput,
 ) {
-	return createEmployee(db, employeeInputSchema.parse(input), {
+	const { password, ...fields } = employeeInputSchema.parse(input);
+	return insertEmployee(db, {
+		...fields,
+		passwordHash: await hashPassword(password),
 		role: "administrator",
 		confirmationExempt: true,
 	});
@@ -75,14 +76,32 @@ export function isTaken(
 
 export async function registerEmployee(
 	db: Database,
-	{ role, ...fields }: Registration,
+	{
+		administratorId,
+		registration: { password, ...fields },
+	}: { administratorId: number; registration: Registration },
 ) {
+	const passwordHash = await hashPassword(password);
+
 	try {
-		const employee = await createEmployee(db, fields, {
-			role,
-			confirmationExempt: false,
-		});
-		return { ok: true, employee } as const;
+		return db.transaction(
+			(tx) => {
+				// Хешування асинхронне: за цей час адміністратора могли деактивувати.
+				// Стоїть перед записом, щоб він не дізнався, які поля зайняті
+				if (!isActive(tx, administratorId)) {
+					return { ok: false, reason: "administrator is deactivated" } as const;
+				}
+
+				const employee = insertEmployee(tx, {
+					...fields,
+					passwordHash,
+					confirmationExempt: false,
+				});
+				return { ok: true, employee } as const;
+			},
+			// Блокує запис від початку, а не після читання адміністратора
+			{ behavior: "immediate" },
+		);
 	} catch (error) {
 		// Не перевіряємо заздалегідь: дві одночасні реєстрації розрізняє лише база
 		if (
@@ -95,7 +114,7 @@ export async function registerEmployee(
 		const takenFields = uniqueFields.filter((field) =>
 			isTaken(db, field, fields[field]),
 		);
-		return { ok: false, takenFields } as const;
+		return { ok: false, reason: "taken fields", takenFields } as const;
 	}
 }
 

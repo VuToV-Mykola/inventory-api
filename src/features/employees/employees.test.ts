@@ -1,3 +1,4 @@
+import argon2 from "argon2";
 import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import request from "supertest";
@@ -203,6 +204,37 @@ describe("registration", () => {
 			phone: "Already taken",
 		});
 	});
+
+	// Друга адреса зайнята: 401 має бути раніше за 409, щоб не видати чужі контакти
+	test.each([maria.email, administrator.email])(
+		"is refused when the administrator is deactivated during it: %s",
+		async (email) => {
+			await register({ ...petro, role: "administrator" });
+			const otherCookie = await signInConfirmed("petro.bondar");
+			const hash = argon2.hash;
+			vi.spyOn(argon2, "hash").mockImplementationOnce(async (...args) => {
+				const deactivation = await changeAccess(
+					"deactivate",
+					administrator.id,
+					otherCookie,
+				);
+				expect(deactivation.status).toBe(200);
+				return hash(...args);
+			});
+
+			const response = await register({ ...maria, email });
+
+			expect(response.status).toBe(401);
+			expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+			const list = await request(app)
+				.get("/employees")
+				.set("Cookie", otherCookie);
+			expect(list.body.employees.map(({ id }: { id: number }) => id)).toEqual([
+				administrator.id,
+				2,
+			]);
+		},
+	);
 
 	test("does not write the password to the log", async () => {
 		let log = "";

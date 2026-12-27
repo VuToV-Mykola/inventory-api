@@ -71,9 +71,14 @@ export function createEmployeesRouter(db: Database) {
 			const body = registrationSchema.safeParse(req.body ?? {});
 			if (!body.success) throw invalidRequest(body.error);
 
-			const registration = await registerEmployee(db, body.data);
+			const registration = await registerEmployee(db, {
+				administratorId: res.locals.employee.id,
+				registration: body.data,
+			});
 			if (!registration.ok) {
-				throw takenError("Employee already exists", registration.takenFields);
+				throw registration.reason === "taken fields"
+					? takenError("Employee already exists", registration.takenFields)
+					: accessChangeError(registration.reason);
 			}
 			res.status(201).json(toEmployeeResponse(registration.employee));
 		},

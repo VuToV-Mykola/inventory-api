@@ -16,13 +16,13 @@ Measured on the code of ticket 04 with one server process: in 50 of 50 attempts,
 
 ## Acceptance criteria
 
-- [ ] The new employee is inserted in a transaction that first checks that the acting administrator is still active. The password is hashed before the transaction.
-- [ ] When the administrator is no longer active, the response is the same 401 as without a session, and no employee is added.
-- [ ] That 401 comes before the check of taken fields, so the response does not reveal which contacts or usernames exist.
-- [ ] A test deactivates the administrator during the hashing and fails without the fix.
-- [ ] An active administrator still receives 201, and 409 for taken fields, including when two registrations arrive at the same time.
-- [ ] The first administrator command still works, because it has no acting administrator.
-- [ ] Lint, type check, tests and build pass.
+- [x] The new employee is inserted in a transaction that first checks that the acting administrator is still active. The password is hashed before the transaction.
+- [x] When the administrator is no longer active, the response is the same 401 as without a session, and no employee is added.
+- [x] That 401 comes before the check of taken fields, so the response does not reveal which contacts or usernames exist.
+- [x] A test deactivates the administrator during the hashing and fails without the fix.
+- [x] An active administrator still receives 201, and 409 for taken fields, including when two registrations arrive at the same time.
+- [x] The first administrator command still works, because it has no acting administrator.
+- [x] Lint, type check, tests and build pass.
 
 ## Check over the API
 
