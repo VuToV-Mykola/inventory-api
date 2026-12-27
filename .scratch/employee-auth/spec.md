@@ -127,7 +127,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 - `GET /employees` takes `page` (default 1) and `limit` (default 20, at most 100) and returns `employees`, `page`, `limit` and `total`. The order is the order of registration.
 - An administrator who deactivates themselves receives 409. An unknown employee responds 404.
 - Deactivating a deactivated employee, or activating an active one, succeeds and changes nothing.
-- A wrong current password during a password change responds 400 with `error.fields`, not 401, because 401 means that the session is not valid.
+- A password change takes two fields: `currentPassword` and `newPassword`.
+- A wrong current password during a password change responds 400 with `error.fields`, not 401, because 401 means that the session is not valid. The message for `currentPassword` is `Incorrect password`.
 - An invalid, used or expired reset token responds 400 with one common message.
 
 ### Data model
@@ -196,6 +197,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 - A password has 12 to 128 characters, with no composition rules.
 - Passwords are hashed with Argon2id through the `argon2` package. The implementation built into Node.js was rejected because it requires Node 24.7, and the project supports Node 22.
 - A password change deletes the employee's other sessions and any password reset.
+- A password change refuses a new password that equals the current one: 400 with a message for `newPassword`.
+- Wrong current passwords are limited to 10 per 15 minutes for an employee, across all of their sessions. Above the limit the response is 429. Without this limit, a person who finds an open session could guess the password. The limit is separate from the sign-in limits, and invalid requests and successful changes do not count.
 
 ### Sign-in protection
 
