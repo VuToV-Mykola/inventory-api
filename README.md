@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in and sign out, and administrators register them; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in and sign out, and administrators register them and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -55,14 +55,18 @@ Every address except `GET /health` and `POST /auth/login` responds 401 without a
 
 ## Employees
 
-| Endpoint          | Access                 | Success                    |
-| ----------------- | ---------------------- | -------------------------- |
-| `POST /employees` | administrator          | 201, new employee          |
-| `GET /employees`  | administrator, manager | 200, one page of employees |
+| Endpoint                         | Access                 | Success                    |
+| -------------------------------- | ---------------------- | -------------------------- |
+| `POST /employees`                | administrator          | 201, new employee          |
+| `GET /employees`                 | administrator, manager | 200, one page of employees |
+| `POST /employees/:id/deactivate` | administrator          | 200, employee              |
+| `POST /employees/:id/activate`   | administrator          | 200, employee              |
 
 `POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
 
 `GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+Deactivation ends all of the employee's sessions at once and prevents new ones. The employee stays in the list. Activation allows sign-in again, but does not restore the earlier sessions. Repeating either action changes nothing. An unknown employee responds 404, and an administrator who deactivates themselves receives 409.
 
 A role that does not allow the action responds 403.
 

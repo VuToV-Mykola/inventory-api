@@ -70,3 +70,11 @@ export function endSession(db: Database, token: string) {
 		.where(eq(sessions.tokenHash, hashToken(token)))
 		.run();
 }
+
+// Приймає і транзакцію: сесії мають зникати разом зі зміною, яка їх завершує
+export function endAllSessions(
+	db: Pick<Database, "delete">,
+	employeeId: number,
+) {
+	db.delete(sessions).where(eq(sessions.employeeId, employeeId)).run();
+}

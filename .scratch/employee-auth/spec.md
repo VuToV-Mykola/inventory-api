@@ -165,6 +165,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - The check on each request also requires the employee to be active.
 - The deactivation transaction also checks that the acting administrator is still active and responds 401 otherwise. Without this check, two administrators who deactivate each other at the same moment could leave the shop with no active administrator.
 - Activation clears the deactivation time and does not restore sessions. Confirmed contacts stay confirmed.
+- The activation transaction makes the same check of the acting administrator. Without it, an administrator whose request was already in progress when they were deactivated could activate themselves again.
 
 ### Contact confirmation
 

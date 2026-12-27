@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
 import type { DatabaseConnection } from "../../shared/db/database.js";
 import {
@@ -25,6 +25,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
 	connection.close();
 });
 
@@ -249,14 +251,15 @@ describe("employee list", () => {
 		});
 	});
 
-	// Рядок змінюємо напряму: адрес API для цих дій ще немає
+	// Email підтверджуємо напряму: адреси API для цього ще немає
 	test("shows confirmed contacts and deactivated employees", async () => {
 		await register(petro);
 		connection.db
 			.update(employees)
-			.set({ emailConfirmedAt: new Date(), deactivatedAt: new Date() })
+			.set({ emailConfirmedAt: new Date() })
 			.where(eq(employees.username, "petro.bondar"))
 			.run();
+		await changeAccess("deactivate", 2);
 
 		const response = await list();
 
@@ -322,3 +325,234 @@ describe("employee list", () => {
 		expect(response.status).toBe(status);
 	});
 });
+
+function changeAccess(
+	action: "deactivate" | "activate",
+	id: number | string,
+	cookie = administratorCookie,
+) {
+	return request(app).post(`/employees/${id}/${action}`).set("Cookie", cookie);
+}
+
+function currentEmployee(cookie: string) {
+	return request(app).get("/auth/me").set("Cookie", cookie);
+}
+
+// Між перевіркою сесії та транзакцією може виконатися інший запит.
+// Паралельні запити потрапляють у цей момент не завжди, тому відтворюємо його підміною
+function deactivateAdministratorBeforeTransaction() {
+	const transaction = connection.db.transaction.bind(connection.db);
+	vi.spyOn(connection.db, "transaction").mockImplementationOnce((...args) => {
+		connection.db
+			.update(employees)
+			.set({ deactivatedAt: new Date() })
+			.where(eq(employees.id, administrator.id))
+			.run();
+		return transaction(...args);
+	});
+}
+
+describe("deactivation", () => {
+	test("ends all sessions of the employee and only theirs", async () => {
+		await register(petro);
+		const computer = await signIn("petro.bondar");
+		const phone = await signIn("petro.bondar");
+
+		const response = await changeAccess("deactivate", 2);
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual({ ...registeredPetro, active: false });
+		expect((await currentEmployee(computer)).status).toBe(401);
+		expect((await currentEmployee(phone)).status).toBe(401);
+		expect((await currentEmployee(administratorCookie)).status).toBe(200);
+	});
+
+	test("is refused for the administrator's own record", async () => {
+		const response = await changeAccess("deactivate", administrator.id);
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: { message: "You cannot deactivate yourself" },
+		});
+		expect((await currentEmployee(administratorCookie)).status).toBe(200);
+	});
+
+	test.each(["99", "0", "abc", "1e0", "9".repeat(20)])(
+		"does not find the employee %s",
+		async (id) => {
+			const response = await changeAccess("deactivate", id);
+
+			expect(response.status).toBe(404);
+			expect(response.body).toEqual({
+				error: { message: "Employee not found" },
+			});
+		},
+	);
+
+	describe("by two administrators of each other", () => {
+		let otherCookie: string;
+
+		beforeEach(async () => {
+			await register({ ...petro, role: "administrator" });
+			otherCookie = await signIn("petro.bondar");
+		});
+
+		test("leaves one of them active when it is simultaneous", async () => {
+			const responses = await Promise.all([
+				changeAccess("deactivate", 2),
+				changeAccess("deactivate", 1, otherCookie),
+			]);
+
+			const statuses = responses.map(({ status }) => status);
+			expect(statuses.sort()).toEqual([200, 401]);
+			const meResponses = await Promise.all([
+				currentEmployee(administratorCookie),
+				currentEmployee(otherCookie),
+			]);
+			expect(meResponses.map(({ status }) => status).sort()).toEqual([
+				200, 401,
+			]);
+		});
+
+		test("is refused when the acting one has just been deactivated", async () => {
+			deactivateAdministratorBeforeTransaction();
+
+			const response = await changeAccess("deactivate", 2);
+
+			expect(response.status).toBe(401);
+			expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+			expect((await currentEmployee(otherCookie)).status).toBe(200);
+		});
+	});
+
+	test("makes sign-in fail like a wrong password, with the reason only in the log", async () => {
+		let log = "";
+		app = createApp({
+			db: connection.db,
+			logger: pino({ level: "warn" }, { write: (line) => (log += line) }),
+		});
+		await register(petro);
+		await changeAccess("deactivate", 2);
+
+		const response = await request(app)
+			.post("/auth/login")
+			.send({ login: "petro.bondar", password });
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual({
+			error: { message: "Invalid login or password" },
+		});
+		expect(response.get("Set-Cookie")).toBeUndefined();
+		expect(log).toContain('"reason":"employee is deactivated"');
+	});
+
+	// Дивимося в базу: часу деактивації в API не видно
+	test("keeps the first deactivation time when repeated", async () => {
+		await register(petro);
+		const deactivatedAt = () =>
+			connection.db.select().from(employees).where(eq(employees.id, 2)).get()
+				?.deactivatedAt;
+		const start = Date.now();
+		// Підміняємо лише Date: таймери потрібні справжньому HTTP-з'єднанню
+		vi.useFakeTimers({ toFake: ["Date"], now: start });
+		await changeAccess("deactivate", 2);
+		vi.setSystemTime(start + 60_000);
+
+		const repeated = await changeAccess("deactivate", 2);
+
+		expect(repeated.status).toBe(200);
+		expect(repeated.body).toEqual({ ...registeredPetro, active: false });
+		expect(deactivatedAt()).toEqual(new Date(start));
+	});
+});
+
+describe("activation", () => {
+	test("allows a new sign-in but does not restore sessions", async () => {
+		await register(petro);
+		const oldCookie = await signIn("petro.bondar");
+		await changeAccess("deactivate", 2);
+
+		const response = await changeAccess("activate", 2);
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual(registeredPetro);
+		expect((await currentEmployee(oldCookie)).status).toBe(401);
+		const newCookie = await signIn("petro.bondar");
+		expect((await currentEmployee(newCookie)).status).toBe(200);
+	});
+
+	// Контакти підтверджуємо напряму: адрес API для цього ще немає
+	test("keeps contacts confirmed", async () => {
+		await register(petro);
+		connection.db
+			.update(employees)
+			.set({ emailConfirmedAt: new Date(), phoneConfirmedAt: new Date() })
+			.where(eq(employees.id, 2))
+			.run();
+		await changeAccess("deactivate", 2);
+
+		const response = await changeAccess("activate", 2);
+
+		expect(response.body).toEqual({
+			...registeredPetro,
+			emailConfirmed: true,
+			phoneConfirmed: true,
+		});
+	});
+
+	test("does not let an administrator undo their own deactivation", async () => {
+		await register({ ...petro, role: "administrator" });
+		const otherCookie = await signIn("petro.bondar");
+		deactivateAdministratorBeforeTransaction();
+
+		const response = await changeAccess("activate", administrator.id);
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+		const list = await request(app)
+			.get("/employees")
+			.set("Cookie", otherCookie);
+		expect(list.body.employees[0]).toEqual({ ...administrator, active: false });
+	});
+
+	test("changes nothing for an active employee", async () => {
+		await register(petro);
+		const cookie = await signIn("petro.bondar");
+
+		const response = await changeAccess("activate", 2);
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual(registeredPetro);
+		expect((await currentEmployee(cookie)).status).toBe(200);
+	});
+
+	test.each(["99", "abc"])("does not find the employee %s", async (id) => {
+		const response = await changeAccess("activate", id);
+
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({ error: { message: "Employee not found" } });
+	});
+});
+
+describe.each(["deactivate", "activate"] as const)(
+	"the action %s",
+	(action) => {
+		test.each(["manager", "worker"])(
+			"is refused for the role %s",
+			async (role) => {
+				await register({ ...petro, role });
+
+				const response = await changeAccess(
+					action,
+					administrator.id,
+					await signIn("petro.bondar"),
+				);
+
+				expect(response.status).toBe(403);
+				expect(response.body).toEqual({
+					error: { message: "Your role does not allow this action" },
+				});
+			},
+		);
+	},
+);

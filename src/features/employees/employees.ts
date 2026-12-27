@@ -1,6 +1,7 @@
 import Sqlite from "better-sqlite3";
-import { asc, count, eq, or } from "drizzle-orm";
+import { and, asc, count, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
+import { endAllSessions } from "../auth/sessions.js";
 import {
 	type EmployeeInput,
 	employeeInputSchema,
@@ -96,6 +97,79 @@ export function listEmployees(
 			.all(),
 		total: db.select({ total: count() }).from(employees).get()?.total ?? 0,
 	};
+}
+
+interface AccessChange {
+	id: number;
+	administratorId: number;
+}
+
+function isActive(db: Pick<Database, "select">, id: number) {
+	return (
+		db
+			.select({ id: employees.id })
+			.from(employees)
+			.where(and(eq(employees.id, id), isNull(employees.deactivatedAt)))
+			.get() !== undefined
+	);
+}
+
+export function deactivateEmployee(
+	db: Database,
+	{ id, administratorId }: AccessChange,
+) {
+	return db.transaction(
+		(tx) => {
+			// Інакше двоє адміністраторів могли б одночасно деактивувати одне одного
+			if (!isActive(tx, administratorId)) {
+				return { ok: false, reason: "administrator is deactivated" } as const;
+			}
+
+			const employee = tx
+				.select()
+				.from(employees)
+				.where(eq(employees.id, id))
+				.get();
+			if (!employee) return { ok: false, reason: "unknown employee" } as const;
+			// Повторна деактивація не змінює часу першої
+			if (employee.deactivatedAt) return { ok: true, employee } as const;
+
+			endAllSessions(tx, id);
+			const deactivated = tx
+				.update(employees)
+				.set({ deactivatedAt: new Date() })
+				.where(eq(employees.id, id))
+				.returning()
+				.get();
+			return { ok: true, employee: deactivated } as const;
+		},
+		// Блокує запис від початку, а не після читання адміністратора
+		{ behavior: "immediate" },
+	);
+}
+
+export function activateEmployee(
+	db: Database,
+	{ id, administratorId }: AccessChange,
+) {
+	return db.transaction(
+		(tx) => {
+			// Інакше щойно деактивований адміністратор міг би повернути собі доступ
+			if (!isActive(tx, administratorId)) {
+				return { ok: false, reason: "administrator is deactivated" } as const;
+			}
+
+			const employee = tx
+				.update(employees)
+				.set({ deactivatedAt: null })
+				.where(eq(employees.id, id))
+				.returning()
+				.get();
+			if (!employee) return { ok: false, reason: "unknown employee" } as const;
+			return { ok: true, employee } as const;
+		},
+		{ behavior: "immediate" },
+	);
 }
 
 export function findEmployeeByLogin(db: Database, login: string) {

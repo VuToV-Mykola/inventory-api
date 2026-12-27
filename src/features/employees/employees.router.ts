@@ -5,6 +5,8 @@ import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { requireRole } from "../auth/role-check.js";
 import { registrationSchema } from "./employee-input.js";
 import {
+	activateEmployee,
+	deactivateEmployee,
 	listEmployees,
 	registerEmployee,
 	takenMessage,
@@ -27,6 +29,27 @@ const listQuerySchema = z.object({
 	).default(1),
 	limit: wholeNumber(100, "Must be a whole number from 1 to 100").default(20),
 });
+
+const idSchema = wholeNumber(Number.MAX_SAFE_INTEGER, "Invalid id");
+
+function employeeNotFound() {
+	return new HttpError(404, "Employee not found");
+}
+
+// Неправильний id не може належати працівнику, тому відповідь та сама, що й для невідомого
+function employeeId(value: unknown) {
+	const id = idSchema.safeParse(value);
+	if (!id.success) throw employeeNotFound();
+	return id.data;
+}
+
+function accessChangeError(
+	reason: "unknown employee" | "administrator is deactivated",
+) {
+	return reason === "unknown employee"
+		? employeeNotFound()
+		: new HttpError(401, "Unauthorized");
+}
 
 export function createEmployeesRouter(db: Database) {
 	const router = Router();
@@ -66,6 +89,35 @@ export function createEmployeesRouter(db: Database) {
 				...query.data,
 				total,
 			});
+		},
+	);
+
+	router.post(
+		"/employees/:id/deactivate",
+		requireRole("administrator"),
+		(req, res) => {
+			const id = employeeId(req.params.id);
+			const administratorId = res.locals.employee.id;
+			if (id === administratorId) {
+				throw new HttpError(409, "You cannot deactivate yourself");
+			}
+
+			const deactivation = deactivateEmployee(db, { id, administratorId });
+			if (!deactivation.ok) throw accessChangeError(deactivation.reason);
+			res.json(toEmployeeResponse(deactivation.employee));
+		},
+	);
+
+	router.post(
+		"/employees/:id/activate",
+		requireRole("administrator"),
+		(req, res) => {
+			const activation = activateEmployee(db, {
+				id: employeeId(req.params.id),
+				administratorId: res.locals.employee.id,
+			});
+			if (!activation.ok) throw accessChangeError(activation.reason);
+			res.json(toEmployeeResponse(activation.employee));
 		},
 	);
 

@@ -100,7 +100,7 @@ describe("sign-in", () => {
 		});
 	});
 
-	// Рядок змінюємо напряму: адрес API для цих дій ще немає
+	// Рядок змінюємо напряму: зміна має статися саме під час перевірки пароля
 	test.each<[string, Partial<Employee>]>([
 		["is deactivated", { deactivatedAt: new Date() }],
 		["gets a new password", { passwordHash: "changed" }],
