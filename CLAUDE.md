@@ -1,0 +1,24 @@
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown files under `.scratch/<feature-slug>/`, committed to git. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Ticket completion
+
+After `implement`, a ticket waits for the user's review. Mark it complete only when the user says the review has passed. Then:
+
+1. Commit all of the ticket's uncommitted changes.
+2. Close the ticket in its tracker:
+   - **Markdown file**: set its `Status` to `done`, commit that change, then push the commits.
+   - **GitHub Issues**: push the commits, then close the issue.
+
+Write commit messages in English, in Conventional Commits format. In a ticket's commits, include its number and name (e.g. `01-register`), or the issue number for GitHub Issues.
