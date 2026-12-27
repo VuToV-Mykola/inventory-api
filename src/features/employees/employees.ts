@@ -139,7 +139,8 @@ interface AccessChange {
 	administratorId: number;
 }
 
-function isActive(db: Pick<Database, "select">, id: number) {
+// Приймає і транзакцію: інші домени теж перевіряють автора зміни разом із самою зміною
+export function isActive(db: Pick<Database, "select">, id: number) {
 	return (
 		db
 			.select({ id: employees.id })

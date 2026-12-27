@@ -23,3 +23,14 @@
 - [ ] The migration for the time of archiving is generated and keeps existing products, which are not archived after it
 - [ ] The README describes archiving, restoration and the filter
 - [ ] Tests cover this behavior over the HTTP API, and look into the database only for the time of archiving
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. A manager and a worker need confirmed contacts, so SMTP and Telegram must be configured. Every movement request needs an `Idempotency-Key` header with a new UUID, unless the step says otherwise.
+
+1. As a manager, archive a product with a stock level above 0: 409.
+2. Issue the whole stock level and archive the product: 200 with `archived: true`. Repeat: 200.
+3. Request `GET /products`: the product is absent. Request `GET /products?archived=true`: it is present.
+4. Record a receipt of the archived product: 409. Add a product with its name: 409.
+5. Restore the product: 200 with `archived: false` and the same `sku`. Its history is the same.
+6. Request `GET /products?archived=yes`: 400.

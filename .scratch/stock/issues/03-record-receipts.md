@@ -22,3 +22,14 @@
 - [ ] An employee deactivated during the request receives 401, and nothing is recorded
 - [ ] The table can hold both types of movement, and the README describes receipts and `Idempotency-Key`
 - [ ] Tests cover this behavior over the HTTP API only
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. A manager and a worker need confirmed contacts, so SMTP and Telegram must be configured. Every movement request needs an `Idempotency-Key` header with a new UUID, unless the step says otherwise.
+
+1. As a worker, record a receipt of 0.1 of a product in `kilogram`, then one of 0.2: 201 for both. Request the product: `stock` is 0.3.
+2. Repeat the last request with the same key: 200 with the same movement. The stock level is still 0.3.
+3. Send the same key with another quantity: 409.
+4. Send a receipt without the key: 400 that names `Idempotency-Key`.
+5. Record a receipt of 1.5 of a product in `piece`: 400 that names `quantity`.
+6. Record a receipt as an administrator: 403.

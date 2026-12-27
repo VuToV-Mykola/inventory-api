@@ -17,3 +17,12 @@
 - [ ] A mistaken receipt can be corrected with an issue, and a mistaken issue with a receipt
 - [ ] The README describes issues and the refusal
 - [ ] Tests cover this behavior over the HTTP API only
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. A manager and a worker need confirmed contacts, so SMTP and Telegram must be configured. Every movement request needs an `Idempotency-Key` header with a new UUID, unless the step says otherwise.
+
+1. As a worker, record a receipt of 5 of a product, then an issue of 2: 201 for both. Request the product: `stock` is 3.
+2. Record an issue of 4: 409 that names `quantity` and gives the available 3. The stock level is still 3.
+3. Record an issue of 3: 201, and `stock` is 0.
+4. Repeat the issue of 3 with the same key: 200 with the same movement.

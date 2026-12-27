@@ -18,3 +18,13 @@
 - [ ] No endpoint changes or deletes a movement
 - [ ] The README describes the history
 - [ ] Tests cover this behavior over the HTTP API only
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. A manager and a worker need confirmed contacts, so SMTP and Telegram must be configured. Every movement request needs an `Idempotency-Key` header with a new UUID, unless the step says otherwise.
+
+1. As a worker, record a receipt and an issue of one product. Request `GET /products/:id/movements`: 200, the issue comes first, and each author has only `id`, `firstName` and `lastName`.
+2. Request it with `?limit=1&page=2`: 200 with the receipt only and `total: 2`.
+3. Request the history of a product without movements: 200 with an empty list.
+4. Request the history of the product `abc`: 404.
+5. Send `DELETE /products/:id/movements`: 404.

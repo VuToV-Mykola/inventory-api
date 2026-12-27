@@ -17,3 +17,14 @@
 - [ ] An employee deactivated during the request receives 401, and nothing changes
 - [ ] The README describes the correction
 - [ ] Tests cover this behavior over the HTTP API only
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. A manager and a worker need confirmed contacts, so SMTP and Telegram must be configured. Every movement request needs an `Idempotency-Key` header with a new UUID, unless the step says otherwise.
+
+1. As a manager, change the name and the unit of a product without movements: 200 with the new values and the same `sku`.
+2. Send an empty object: 400 that names `name` and `unit`.
+3. Change the name to that of another product: 409 that names `name`.
+4. Record a receipt of the product, then send a new name with another unit: 409 that names `unit`. Request the product: the name is the old one.
+5. Send the current unit: 200.
+6. Change the product as a worker: 403.

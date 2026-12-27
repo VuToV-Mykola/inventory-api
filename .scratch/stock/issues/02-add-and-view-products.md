@@ -20,3 +20,14 @@
 - [ ] The migration is generated and only adds tables
 - [ ] The README describes the endpoints and no longer says that there are no stock features
 - [ ] Tests cover this behavior over the HTTP API only
+
+## Check over the API
+
+Against a running server with migrations applied. For plain HTTP, set `COOKIE_SECURE=false`. The worker in step 5 needs confirmed contacts, so SMTP and Telegram must be configured.
+
+1. As an administrator, add the product `Цукор` in `kilogram`: 201 with an SKU such as `P-000001` and `stock: 0`.
+2. Add `ЦУКОР` in `kilogram`, with spaces around the name: 409 that names `name`.
+3. Send an empty object: 400 that names `name` and `unit`.
+4. Request the list and the product by its id: 200. Request the product `abc`: 404.
+5. As a worker, request the list: 200. Add a product: 403.
+6. Request the list without a cookie: 401.

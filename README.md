@@ -170,7 +170,7 @@ src/
   app.ts        builds the Express application
   server.ts     starts and stops the server
   features/     one folder per domain
-  shared/       code used by all domains: config, database, email, Telegram, HTTP errors
+  shared/       code used by all domains: config, database, email, Telegram, HTTP errors and request rules
 drizzle/        generated migrations
 ```
 
