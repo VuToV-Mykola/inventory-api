@@ -174,7 +174,7 @@ Employees can change their own password. An employee who forgot it can reset it 
 - Codes are sent when the signed-in employee requests them, not at registration. Registration therefore works without email and SMS services.
 - A code has 6 digits from a cryptographically secure random source, works once and expires after 10 minutes. A new request replaces the previous code.
 - After 5 failed attempts the code is deleted. An invalid, used or expired code responds 400 with one common message.
-- An employee may request 1 code per minute and 5 per hour for each contact. Above the limit the response is 429.
+- An employee may request 1 code per minute and 5 per hour for each contact. Above the limit the response is 429. The hour is the last 60 minutes, not a period that starts with the first request: otherwise almost twice as many codes could be sent within a few minutes.
 - Only a hash of the code is stored. Six digits are easy to recover from a hash, so the real protection is the short lifetime, the attempt limit, and the need for that employee's session.
 - A code confirms only the contact value it was sent to.
 - A request for a contact that is already confirmed responds 409.

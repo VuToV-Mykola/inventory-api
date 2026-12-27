@@ -253,6 +253,26 @@ describe("code requests", () => {
 		expect((await requestCode()).status).toBe(202);
 	});
 
+	test("are limited to five in any 60 minutes, not in each separate hour", async () => {
+		for (const minute of ["00", "56", "57", "58", "59"]) {
+			setTime(`2026-03-01T10:${minute}:00Z`);
+			expect((await requestCode()).status).toBe(202);
+		}
+		// Перший запит уже поза останньою годиною, решта чотири ще в ній
+		setTime("2026-03-01T11:00:00Z");
+		expect((await requestCode()).status).toBe(202);
+
+		setTime("2026-03-01T11:01:00Z");
+		const refused = await requestCode();
+		expect(refused.status).toBe(429);
+		expect(refused.get("Retry-After")).toBe("3300");
+		setTime("2026-03-01T11:55:59Z");
+		expect((await requestCode()).status).toBe(429);
+		// Відмови не рахуються в годинний ліміт: запит о 10:56 уже звільнив місце
+		setTime("2026-03-01T11:57:00Z");
+		expect((await requestCode()).status).toBe(202);
+	});
+
 	test("refused by the limit keep the current code", async () => {
 		const code = await receiveCode();
 		expect((await requestCode()).status).toBe(429);

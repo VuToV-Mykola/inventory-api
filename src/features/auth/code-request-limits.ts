@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 import type { Logger } from "pino";
 import { HttpError } from "../../shared/http/errors.js";
+import { createSlidingWindowStore } from "./sliding-window-store.js";
 
 const minuteMs = 60 * 1000;
 
@@ -12,6 +13,7 @@ function limitRequests(
 ) {
 	return rateLimit({
 		...options,
+		store: createSlidingWindowStore(options),
 		standardHeaders: "draft-8",
 		legacyHeaders: false,
 		logger,

@@ -65,7 +65,7 @@ Every address except `GET /health` and `POST /auth/login` responds 401 without a
 
 `:contact` is `email` or `phone`; any other value responds 404. Phone codes are not available yet and respond 503.
 
-The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 per hour for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
+The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 in any 60 minutes for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
 
 The second endpoint takes JSON with `code`, a string of 6 digits. A code works once, for 10 minutes, and only for the contact value it was sent to. A new request replaces it, and 5 failed attempts delete it. Every unusable code responds 400 with the same message.
 
