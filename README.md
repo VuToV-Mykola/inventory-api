@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their contacts, and administrators register them, correct their contacts and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -41,12 +41,14 @@ Use the same command to create another administrator when nobody can sign in.
 
 ## Authentication
 
-| Endpoint              | Access             | Success                               |
-| --------------------- | ------------------ | ------------------------------------- |
-| `POST /auth/login`    | public             | 200, current employee, session cookie |
-| `GET /auth/me`        | signed in          | 200, current employee                 |
-| `POST /auth/logout`   | signed in          | 204, cookie cleared                   |
-| `POST /auth/password` | confirmed contacts | 204                                   |
+| Endpoint                            | Access             | Success                               |
+| ----------------------------------- | ------------------ | ------------------------------------- |
+| `POST /auth/login`                  | public             | 200, current employee, session cookie |
+| `GET /auth/me`                      | signed in          | 200, current employee                 |
+| `POST /auth/logout`                 | signed in          | 204, cookie cleared                   |
+| `POST /auth/password`               | confirmed contacts | 204                                   |
+| `POST /auth/password-reset/request` | public             | 202                                   |
+| `POST /auth/password-reset/confirm` | public             | 204                                   |
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
@@ -54,7 +56,17 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 `POST /auth/password` takes JSON with `currentPassword` and `newPassword`. The new password has 12 to 128 characters and must differ from the current one. The change ends all other sessions of the employee and keeps the one that made it. A wrong current password responds 400 and names the field in `error.fields`. After 10 wrong current passwords of one employee in 15 minutes, the endpoint responds 429 with the same headers as sign-in. This limit is separate from the sign-in limits.
 
-Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+
+### Password reset
+
+`POST /auth/password-reset/request` takes JSON with `email`. It responds 202 for any well-formed address and does not wait for the email, so the response does not show who works in the shop. Only an active employee with a confirmed email receives a message. For any other address the log has the reason, without the address itself.
+
+The email contains a link to the page from `PASSWORD_RESET_URL` with the `token` query parameter. A link works once and for one hour. A newer request replaces it, and a password change, a changed email or deactivation deletes it.
+
+`POST /auth/password-reset/confirm` takes JSON with `token` and `newPassword`, which follows the same rules as at registration. The reset ends all of the employee's sessions and does not sign them in. Every unusable token responds 400 with the same message. An invalid new password also responds 400, names the field in `error.fields` and does not use up the link.
+
+Requests are limited per 15 minutes: 10 for one email from one IP address, and 100 from one IP address for all emails together. Unlike sign-in, every request counts. Above a limit the response is 429 with the same headers as sign-in. The counters are separate from those of sign-in, so an employee who reached the sign-in limit can still request a reset. A reset does not clear the sign-in limit. Without SMTP every request responds 503.
 
 ### Access before contact confirmation
 
@@ -115,17 +127,18 @@ All variables are optional, but the SMTP and Telegram variables only together, s
 | `SMTP_FROM`             | none                  | Sender address                                                 |
 | `SMTP_USER`             | none                  | User name for the email server                                 |
 | `SMTP_PASSWORD`         | none                  | Password for the email server                                  |
+| `PASSWORD_RESET_URL`    | none                  | Frontend page that the password reset link opens               |
 | `TELEGRAM_BOT_TOKEN`    | none                  | Token of the Telegram bot                                      |
 | `TELEGRAM_BOT_USERNAME` | none                  | Username of the Telegram bot, without `@`                      |
 
 With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
 
-`TRUST_PROXY` must match the real deployment, because the sign-in limits depend on the client's IP address. With `0` the API uses the address of the connection and ignores the `X-Forwarded-For` header.
+`TRUST_PROXY` must match the real deployment, because the sign-in and password reset limits depend on the client's IP address. With `0` the API uses the address of the connection and ignores the `X-Forwarded-For` header.
 
 - If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
 - If the value is too high, a client can forge its address and avoid the limits.
 
-Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
+Without the SMTP variables the server starts with a warning, and email codes and password reset are not available. `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` and `PASSWORD_RESET_URL` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 

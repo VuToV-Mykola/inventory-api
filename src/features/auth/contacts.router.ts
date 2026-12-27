@@ -14,6 +14,7 @@ import {
 	isConfirmed,
 } from "./confirmation-codes.js";
 import { type ContactType, contactTypes } from "./schema.js";
+import { sendingFailure } from "./sending-failure.js";
 import { findTelegramChat } from "./telegram-chats.js";
 
 const confirmationSchema = z.object({ code: z.string("Required") });
@@ -62,16 +63,6 @@ function requestedContact(value: unknown): ContactType {
 	const contact = contactTypes.find((known) => known === value);
 	if (!contact) throw new HttpError(404, "Not found");
 	return contact;
-}
-
-// Сервіс може повторити текст повідомлення у своїй відмові, тому код прибираємо.
-// Повний об'єкт помилки не логуємо: ця відмова є в кількох його полях
-function sendingFailure(error: unknown, code: string) {
-	const reason = error instanceof Error ? error.message : String(error);
-	return {
-		reason: reason.replaceAll(code, "[code]"),
-		errorCode: error instanceof Error && "code" in error ? error.code : null,
-	};
 }
 
 interface ContactsDependencies {
@@ -130,7 +121,10 @@ export function createContactsRouter({
 					{
 						employeeId: res.locals.employee.id,
 						contact,
-						...sendingFailure(error, created.code),
+						...sendingFailure(error, {
+							secret: created.code,
+							replacement: "[code]",
+						}),
 					},
 					"Confirmation code was not sent",
 				);

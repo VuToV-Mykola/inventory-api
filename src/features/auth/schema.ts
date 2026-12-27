@@ -15,6 +15,15 @@ export const sessions = sqliteTable("sessions", {
 	expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+export const passwordResets = sqliteTable("password_resets", {
+	// Первинний ключ: у працівника не більше одного посилання, новий запит замінює попереднє
+	employeeId: integer("employee_id")
+		.primaryKey()
+		.references(() => employees.id),
+	tokenHash: text("token_hash").notNull().unique(),
+	expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // Бот не може знайти чат за номером, тому пам'ятає, хто поділився яким номером.
 // Номер не обов'язково належить працівнику: його контакт можуть виправити пізніше
 export const telegramChats = sqliteTable("telegram_chats", {

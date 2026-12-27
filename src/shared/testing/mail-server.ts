@@ -6,6 +6,20 @@ interface ReceivedEmail {
 	from: string | undefined;
 	to: string[];
 	raw: string;
+	text: string;
+}
+
+// nodemailer кодує довгі рядки як quoted-printable і розриває ними посилання
+function decodeText(raw: string) {
+	const body = raw.slice(raw.indexOf("\r\n\r\n") + 4);
+	if (!/^Content-Transfer-Encoding: quoted-printable\r$/m.test(raw)) {
+		return body;
+	}
+	return body
+		.replace(/=\r\n/g, "")
+		.replace(/=([0-9A-F]{2})/g, (_match, hex) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		);
 }
 
 // Справжній SMTP-сервер у процесі тесту. onEmail може відхилити лист винятком
@@ -23,10 +37,12 @@ export async function startMailServer(
 			try {
 				const chunks: Buffer[] = [];
 				for await (const chunk of stream) chunks.push(chunk);
+				const raw = Buffer.concat(chunks).toString();
 				const email = {
 					from: envelope.mailFrom ? envelope.mailFrom.address : undefined,
 					to: envelope.rcptTo.map(({ address }) => address),
-					raw: Buffer.concat(chunks).toString(),
+					raw,
+					text: decodeText(raw),
 				};
 				await onEmail(email);
 				emails.push(email);
@@ -57,4 +73,10 @@ export function emailCode(email: ReceivedEmail | undefined) {
 	const code = email?.raw.match(/code is (\d{6})\./)?.[1];
 	if (!code) throw new Error("The email has no code");
 	return code;
+}
+
+export function resetToken(email: ReceivedEmail | undefined) {
+	const token = email?.text.match(/[?&]token=([\w-]+)/)?.[1];
+	if (!token) throw new Error("The email has no reset link");
+	return token;
 }

@@ -1,6 +1,6 @@
 # Service setup
 
-The API sends confirmation codes by email and through a Telegram bot. This guide sets up both from the beginning. The API also starts without them, but then employees cannot confirm their contacts, and those registered over the API have no access to the rest of it.
+The API sends confirmation codes by email and through a Telegram bot, and password reset links by email. This guide sets up both from the beginning. The API also starts without them, but then employees cannot confirm their contacts or reset a forgotten password, and those registered over the API have no access to the rest of it.
 
 Keep real credentials only in the local `.env` file or in the secret storage of the server. Do not commit them, and do not send them in messages.
 
@@ -18,7 +18,7 @@ The API works with any email server that accepts messages over SMTP. The steps b
 | User name               | `SMTP_USER`     | the address of the account |
 | Password for the server | `SMTP_PASSWORD` | an app password, see below |
 
-The first three variables are required together. `SMTP_USER` and `SMTP_PASSWORD` are optional, but only as a pair. If some of them are missing, the server does not start and names the missing variable.
+The first three variables are required together, and with them `PASSWORD_RESET_URL`, see [The password reset page](#the-password-reset-page). `SMTP_USER` and `SMTP_PASSWORD` are optional, but only as a pair. If some of them are missing, the server does not start and names the missing variable.
 
 On port 465 the connection is encrypted from the start. On any other port the API switches to encryption with STARTTLS. When a password is configured and the server does not offer STARTTLS, the API sends nothing, because the password would be readable on the way.
 
@@ -37,10 +37,20 @@ Google revokes all app passwords when the password of the account changes. Creat
 
 Gmail limits sending to 500 emails a day. Above the limit it refuses messages for 1 to 24 hours.
 
+### The password reset page
+
+An employee who forgot the password receives an email with a link. The link opens a page of the frontend, not of the API. Set its address in `PASSWORD_RESET_URL`, for example `https://inventory.example.com/reset-password`. The value does not come from the email provider.
+
+- The address starts with `https://`. Use `http://` only for local development, because whoever sees the link can set a new password.
+- The API adds the token as a query parameter: `https://inventory.example.com/reset-password?token=...`. Parameters that the address already has are kept.
+- The page reads `token` from its address, asks for a new password, and sends both to `POST /auth/password-reset/confirm` as `token` and `newPassword`.
+
+The API does not check that the page exists. Until the frontend has it, copy the token from the link and send the request yourself.
+
 ### Configure the API
 
 1. Copy `.env.example` to `.env` if you do not have it yet.
-2. Set the five variables. Type the app password without spaces:
+2. Set the six variables. Type the app password without spaces:
 
    ```sh
    SMTP_HOST=smtp.gmail.com
@@ -48,15 +58,16 @@ Gmail limits sending to 500 emails a day. Above the limit it refuses messages fo
    SMTP_FROM=shop@example.com
    SMTP_USER=shop@example.com
    SMTP_PASSWORD=your-app-password
+   PASSWORD_RESET_URL=https://inventory.example.com/reset-password
    ```
 
 3. Restart the server. The warning `SMTP is not configured` must be gone from the log.
 
-The API does not contact the email server at startup. A wrong password is noticed only when the first code is requested.
+The API does not contact the email server at startup. A wrong password is noticed only when the first code or reset link is sent.
 
 ### Find out why an email did not arrive
 
-Look at the response to `POST /auth/contacts/email/code` first:
+For a confirmation code, look at the response to `POST /auth/contacts/email/code` first:
 
 | Response | Meaning                                                                                        |
 | -------- | ---------------------------------------------------------------------------------------------- |
@@ -68,7 +79,16 @@ Look at the response to `POST /auth/contacts/email/code` first:
 
 A 202 does not prove delivery. If the address does not exist, look for a delivery failure message in the mailbox of the sender.
 
-After a 502, find `Confirmation code was not sent` in the log. The `reason` field has the answer of the email server:
+A request for a password reset responds 202 even when no email is sent, so that outsiders cannot find out who works in the shop. Look in the log instead:
+
+| In the log                         | Meaning                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `Password reset link not created`  | No email was sent. `reason` says why: the email is unknown or not confirmed, or the employee is deactivated. |
+| `Password reset link was not sent` | The email server refused the message or did not answer in time. `reason` has its answer.                     |
+| `Password reset request failed`    | An error in the API or its database, not in the email server.                                                |
+| none of them                       | The email server accepted the message. Check the spam folder.                                                |
+
+After a 502, find `Confirmation code was not sent` in the log. For that message and for `Password reset link was not sent`, the `reason` field has the answer of the email server:
 
 | In the log                                      | What to do                                                                      |
 | ----------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -160,5 +180,12 @@ A registered employee, whose email address and phone number differ from the admi
 2. Request `GET /employees`: 403 about unconfirmed contacts.
 3. Confirm the email and request the list again: still 403.
 4. Confirm the phone number and request the list again: 200.
+
+Password reset, for an employee with a confirmed email:
+
+1. Sign in and keep the cookie.
+2. Send the email address to `POST /auth/password-reset/request`: 202, and a real email arrives. Its link opens the address from `PASSWORD_RESET_URL`.
+3. Send the token from the link and a new password to `POST /auth/password-reset/confirm`: 204. Repeat the request: 400.
+4. Request `GET /auth/me` with the old cookie: 401. Sign in with the new password: 200.
 
 Record the date, the environment and the result in the ticket.

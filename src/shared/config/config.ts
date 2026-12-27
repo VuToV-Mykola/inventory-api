@@ -2,7 +2,13 @@ import { z } from "zod";
 import type { SmtpConfig } from "../email/email-sender.js";
 import type { TelegramConfig } from "../telegram/telegram-bot.js";
 
-const smtpServer = ["SMTP_HOST", "SMTP_PORT", "SMTP_FROM"] as const;
+// Адреса сторінки скидання пароля потрібна лише в листах, тому належить до цієї ж групи
+const smtpServer = [
+	"SMTP_HOST",
+	"SMTP_PORT",
+	"SMTP_FROM",
+	"PASSWORD_RESET_URL",
+] as const;
 const smtpCredentials = ["SMTP_USER", "SMTP_PASSWORD"] as const;
 const telegramVariables = [
 	"TELEGRAM_BOT_TOKEN",
@@ -32,6 +38,12 @@ const variablesSchema = z.object({
 	SMTP_FROM: z.email("Must be a valid email address").optional(),
 	SMTP_USER: z.string().min(1).optional(),
 	SMTP_PASSWORD: z.string().min(1).optional(),
+	PASSWORD_RESET_URL: z
+		.url({
+			protocol: /^https?$/,
+			message: "Must be an address that starts with https:// or http://",
+		})
+		.optional(),
 	TELEGRAM_BOT_TOKEN: z
 		.string()
 		.regex(
@@ -59,7 +71,10 @@ const envSchema = variablesSchema.superRefine((env, context) => {
 	};
 
 	if ([...smtpServer, ...smtpCredentials].some(isSet)) {
-		requireAll(smtpServer, "Required when any SMTP variable is set");
+		requireAll(
+			smtpServer,
+			"Required when any SMTP variable or PASSWORD_RESET_URL is set",
+		);
 	}
 	if (smtpCredentials.some(isSet)) {
 		requireAll(
@@ -78,7 +93,7 @@ const envSchema = variablesSchema.superRefine((env, context) => {
 function smtpConfig(env: Variables): SmtpConfig | undefined {
 	const { SMTP_HOST: host, SMTP_PORT: port, SMTP_FROM: from } = env;
 	const { SMTP_USER: user, SMTP_PASSWORD: password } = env;
-	// envSchema вже гарантує, що задано всі три або жодної
+	// envSchema вже гарантує, що задано всю групу або нічого з неї
 	if (!host || !port || !from) return undefined;
 	return {
 		host,
@@ -109,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
 		cookieSecure: result.data.COOKIE_SECURE,
 		trustProxy: result.data.TRUST_PROXY,
 		smtp: smtpConfig(result.data),
+		passwordResetUrl: result.data.PASSWORD_RESET_URL,
 		telegram: telegramConfig(result.data),
 	};
 }

@@ -6,13 +6,17 @@ import { sessions } from "./schema.js";
 
 const sessionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
-function hashToken(token: string) {
+export function createToken() {
+	return randomBytes(32).toString("base64url");
+}
+
+export function hashToken(token: string) {
 	return createHash("sha256").update(token).digest("hex");
 }
 
 // verified: працівник, прочитаний до перевірки пароля
 export function startSession(db: Database, verified: Employee) {
-	const token = randomBytes(32).toString("base64url");
+	const token = createToken();
 	const now = new Date();
 	const expiresAt = new Date(now.getTime() + sessionLifetimeMs);
 

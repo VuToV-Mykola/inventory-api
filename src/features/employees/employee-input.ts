@@ -90,6 +90,13 @@ export const passwordChangeSchema = z
 		},
 	);
 
+export const resetRequestSchema = employeeInputSchema.pick({ email: true });
+
+export const resetConfirmationSchema = z.object({
+	token: z.string("Required").min(1, "Required"),
+	newPassword: employeeInputSchema.shape.password,
+});
+
 export type EmployeeInput = z.input<typeof employeeInputSchema>;
 
 // Дані, які вже пройшли перевірку і нормалізацію

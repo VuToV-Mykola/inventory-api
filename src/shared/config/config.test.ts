@@ -50,6 +50,7 @@ describe("loadConfig", () => {
 			SMTP_HOST: "smtp.example.com",
 			SMTP_PORT: "587",
 			SMTP_FROM: "shop@example.com",
+			PASSWORD_RESET_URL: "https://inventory.example.com/reset-password",
 		};
 		const credentials = { SMTP_USER: "shop", SMTP_PASSWORD: "smtp secret" };
 
@@ -74,6 +75,24 @@ describe("loadConfig", () => {
 			});
 		});
 
+		test("reads the page that the password reset link opens", () => {
+			expect(loadConfig(server).passwordResetUrl).toBe(
+				"https://inventory.example.com/reset-password",
+			);
+		});
+
+		test("allows a local page over plain HTTP", () => {
+			const env = { ...server, PASSWORD_RESET_URL: "http://localhost:5173/" };
+
+			expect(loadConfig(env).passwordResetUrl).toBe("http://localhost:5173/");
+		});
+
+		test("names every missing variable when only the reset page is set", () => {
+			const env = { PASSWORD_RESET_URL: server.PASSWORD_RESET_URL };
+
+			expect(() => loadConfig(env)).toThrow(/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s);
+		});
+
 		test.each(Object.keys({ ...server, ...credentials }))(
 			"stops the startup and names the missing %s",
 			(name) => {
@@ -85,7 +104,7 @@ describe("loadConfig", () => {
 
 		test("names every missing variable when only credentials are set", () => {
 			expect(() => loadConfig(credentials)).toThrow(
-				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s,
+				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM.*PASSWORD_RESET_URL/s,
 			);
 		});
 
@@ -96,6 +115,9 @@ describe("loadConfig", () => {
 			["SMTP_FROM", "shop"],
 			["SMTP_USER", ""],
 			["SMTP_PASSWORD", ""],
+			["PASSWORD_RESET_URL", ""],
+			["PASSWORD_RESET_URL", "inventory.example.com/reset-password"],
+			["PASSWORD_RESET_URL", "javascript:alert(1)"],
 		])("rejects %s=%j and names the variable", (name, value) => {
 			const env = { ...server, ...credentials, [name]: value };
 

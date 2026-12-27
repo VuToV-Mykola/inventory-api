@@ -6,6 +6,7 @@ import {
 	deleteConfirmationCode,
 	deleteConfirmationCodes,
 } from "../auth/confirmation-codes.js";
+import { deletePasswordReset } from "../auth/password-resets.js";
 import { contactTypes } from "../auth/schema.js";
 import {
 	endAllSessions,
@@ -151,6 +152,7 @@ export function deactivateEmployee(
 
 			endAllSessions(tx, id);
 			deleteConfirmationCodes(tx, id);
+			deletePasswordReset(tx, id);
 			const deactivated = tx
 				.update(employees)
 				.set({ deactivatedAt: new Date() })
@@ -229,6 +231,7 @@ export function changeContacts(
 					.returning()
 					.get();
 				deleteConfirmationCode(tx, id, contact);
+				if (contact === "email") deletePasswordReset(tx, id);
 			}
 			return { ok: true, employee: corrected } as const;
 		},
@@ -268,6 +271,7 @@ export async function changePassword(
 				.where(eq(employees.id, employee.id))
 				.run();
 			endOtherSessions(tx, employee.id, sessionToken);
+			deletePasswordReset(tx, employee.id);
 			return { ok: true } as const;
 		},
 		// Блокує запис від початку, а не після читання працівника

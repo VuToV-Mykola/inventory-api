@@ -8,6 +8,7 @@ import {
 } from "./features/auth/auth.router.js";
 import { createContactsRouter } from "./features/auth/contacts.router.js";
 import { requireConfirmedContacts } from "./features/auth/contacts-check.js";
+import { createPasswordResetRouter } from "./features/auth/password-reset.router.js";
 import { requireSession } from "./features/auth/session-check.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
@@ -30,6 +31,8 @@ interface AppDependencies {
 	trustProxy?: number;
 	// Немає, якщо SMTP не налаштовано
 	sendEmail?: SendEmail | undefined;
+	// Є завжди, коли налаштовано SMTP: це гарантує loadConfig
+	passwordResetUrl?: string | undefined;
 	// Немає, якщо Telegram не налаштовано
 	telegramBot?: TelegramBot | undefined;
 }
@@ -40,10 +43,13 @@ export function createApp({
 	cookieSecure = true,
 	trustProxy = 0,
 	sendEmail,
+	passwordResetUrl,
 	telegramBot,
 }: AppDependencies) {
 	if (!sendEmail) {
-		logger.warn("SMTP is not configured: email confirmation is not available");
+		logger.warn(
+			"SMTP is not configured: email confirmation and password reset are not available",
+		);
 	}
 	if (!telegramBot) {
 		logger.warn(
@@ -58,6 +64,9 @@ export function createApp({
 	app.use(pinoHttp({ logger, redact: secretHeaders }));
 	app.use(createHealthRouter(db, logger));
 	app.use(createLoginRouter({ db, logger, cookieSecure }));
+	app.use(
+		createPasswordResetRouter({ db, logger, sendEmail, passwordResetUrl }),
+	);
 
 	// Усе, що підключено нижче, потребує сесії, навіть невідомі адреси
 	app.use(requireSession(db));

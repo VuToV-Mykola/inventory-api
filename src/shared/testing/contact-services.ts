@@ -45,6 +45,7 @@ export async function startContactServices(db: Database) {
 	return {
 		// Для createApp
 		senders: { sendEmail: mail.sendEmail, telegramBot: telegram.bot },
+		emails: mail.emails,
 		confirmEmail,
 		confirmPhone,
 		confirmContacts: async (app: App, cookie: string) => {
