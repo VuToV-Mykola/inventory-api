@@ -26,3 +26,11 @@ After `implement`, a ticket waits for the user's review. Mark it complete only w
    - **GitHub Issues**: push the commits, then close the issue.
 
 Write commit messages in English, in Conventional Commits format. In a ticket's commits, include its number and name (e.g. `01-register`), or the issue number for GitHub Issues.
+
+After the last ticket of a feature, archive its spec:
+
+- **Markdown file**: set the `Status` of `spec.md` to `done`. Keep the feature folder in place, because the project mentor reviews it.
+
+## Completed features
+
+Do not read the spec or tickets of a completed feature, one whose `spec.md` has the `Status` `done`, unless the user asks for it. They describe past decisions and can be out of date. Rely on the code, `README.md`, `GLOSSARY.md` and `docs/adr/`.

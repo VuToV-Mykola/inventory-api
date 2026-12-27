@@ -1,6 +1,6 @@
 # Employee authentication
 
-Status: ready-for-agent
+Status: done
 
 Terms in this spec follow `GLOSSARY.md`. All project documentation for this feature is written in English.
 
