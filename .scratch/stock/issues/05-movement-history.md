@@ -4,20 +4,20 @@
 
 **Blocked by:** 04 (Record issues)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `GET /products/:id/movements` returns `movements`, `page`, `limit` and `total` under the shared page rules
-- [ ] The history shows both receipts and issues, each with its `type`
-- [ ] Movements are newest first, in the order of recording, even when their times are equal
-- [ ] Each movement has the same form as in the response to its recording
-- [ ] Only movements of the requested product are shown; a product without movements returns an empty list
-- [ ] The author has only `id`, `firstName` and `lastName`, with no contacts
-- [ ] Movements of an employee deactivated later keep their author
-- [ ] All roles can view the history
-- [ ] An unknown or malformed product id responds 404
-- [ ] No endpoint changes or deletes a movement
-- [ ] The README describes the history
-- [ ] Tests cover this behavior over the HTTP API only
+- [x] `GET /products/:id/movements` returns `movements`, `page`, `limit` and `total` under the shared page rules
+- [x] The history shows both receipts and issues, each with its `type`
+- [x] Movements are newest first, in the order of recording, even when their times are equal
+- [x] Each movement has the same form as in the response to its recording
+- [x] Only movements of the requested product are shown; a product without movements returns an empty list
+- [x] The author has only `id`, `firstName` and `lastName`, with no contacts
+- [x] Movements of an employee deactivated later keep their author
+- [x] All roles can view the history
+- [x] An unknown or malformed product id responds 404
+- [x] No endpoint changes or deletes a movement
+- [x] The README describes the history
+- [x] Tests cover this behavior over the HTTP API only
 
 ## Check over the API
 
