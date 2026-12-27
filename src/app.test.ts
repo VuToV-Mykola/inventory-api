@@ -14,14 +14,17 @@ afterEach(() => {
 	connection.close();
 });
 
-test("unknown route responds 404 with a JSON error", async () => {
-	const app = createApp({
-		db: connection.db,
-		logger: pino({ level: "silent" }),
-	});
+test.each(["/unknown", "/auth/me"])(
+	"anonymous request to %s responds 401 with a JSON error",
+	async (path) => {
+		const app = createApp({
+			db: connection.db,
+			logger: pino({ level: "silent" }),
+		});
 
-	const response = await request(app).get("/unknown");
+		const response = await request(app).get(path);
 
-	expect(response.status).toBe(404);
-	expect(response.body).toEqual({ error: { message: "Not found" } });
-});
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+	},
+);

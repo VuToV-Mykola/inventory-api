@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. The project is currently a skeleton: it has no business logic yet.
+Inventory management API for a small shop. Employees can sign in and sign out; there are no stock features yet.
 
 ## Requirements
 
@@ -11,8 +11,12 @@ Inventory management API for a small shop. The project is currently a skeleton: 
 
 ```sh
 npm install
+npm run db:migrate
+npm run admin:create
 npm run dev
 ```
+
+`db:migrate` creates the tables. The server does not apply migrations itself, so run this command again after every update that adds one. `admin:create` adds the first administrator, see [First administrator](#first-administrator).
 
 Then check that the server works:
 
@@ -21,6 +25,31 @@ curl -i http://localhost:3000/health
 ```
 
 `GET /health` responds `200 {"status":"ok"}` when the server and the database work, and `503 {"status":"error"}` when the database is unavailable.
+
+## First administrator
+
+Employees do not register themselves, so the first administrator is created on the server, after the migrations are applied:
+
+| Where                    | Command                     |
+| ------------------------ | --------------------------- |
+| Source code              | `npm run admin:create`      |
+| Compiled build (`dist/`) | `npm run admin:create:prod` |
+
+The command needs an interactive terminal. It asks for the first name, last name, username, email, phone number and password, and asks again when a value is invalid or already taken. The password is not displayed and cannot be passed as an argument.
+
+Use the same command to create another administrator when nobody can sign in.
+
+## Authentication
+
+| Endpoint            | Access    | Success                               |
+| ------------------- | --------- | ------------------------------------- |
+| `POST /auth/login`  | public    | 200, current employee, session cookie |
+| `GET /auth/me`      | signed in | 200, current employee                 |
+| `POST /auth/logout` | signed in | 204, cookie cleared                   |
+
+`POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
+
+Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
 ## Configuration
 
@@ -31,20 +60,25 @@ All variables are optional. To change them, copy `.env.example` to `.env`.
 | `PORT`          | `3000`                | HTTP port                                                      |
 | `DATABASE_PATH` | `./data/inventory.db` | SQLite database file                                           |
 | `LOG_LEVEL`     | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
+| `COOKIE_SECURE` | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
+
+With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
 
 ## Commands
 
-| Command               | What it does                                 |
-| --------------------- | -------------------------------------------- |
-| `npm run dev`         | Run the server with reload and readable logs |
-| `npm run build`       | Compile TypeScript to `dist/`                |
-| `npm start`           | Run the compiled server                      |
-| `npm test`            | Run the tests                                |
-| `npm run typecheck`   | Check types                                  |
-| `npm run lint`        | Check code style                             |
-| `npm run format`      | Fix code style                               |
-| `npm run db:generate` | Generate a migration from the schema         |
-| `npm run db:migrate`  | Apply migrations to the database             |
+| Command                     | What it does                                    |
+| --------------------------- | ----------------------------------------------- |
+| `npm run dev`               | Run the server with reload and readable logs    |
+| `npm run build`             | Compile TypeScript to `dist/`                   |
+| `npm start`                 | Run the compiled server                         |
+| `npm test`                  | Run the tests                                   |
+| `npm run typecheck`         | Check types                                     |
+| `npm run lint`              | Check code style                                |
+| `npm run format`            | Fix code style                                  |
+| `npm run db:generate`       | Generate a migration from the schema            |
+| `npm run db:migrate`        | Apply migrations to the database                |
+| `npm run admin:create`      | Create an administrator                         |
+| `npm run admin:create:prod` | Create an administrator with the compiled build |
 
 ## Structure
 

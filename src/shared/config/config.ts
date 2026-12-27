@@ -7,6 +7,11 @@ const envSchema = z.object({
 	LOG_LEVEL: z
 		.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
 		.default("info"),
+	// Не z.coerce.boolean(): він перетворює рядок "false" на true
+	COOKIE_SECURE: z
+		.enum(["true", "false"])
+		.default("true")
+		.transform((value) => value === "true"),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -22,5 +27,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
 		port: result.data.PORT,
 		databasePath: result.data.DATABASE_PATH,
 		logLevel: result.data.LOG_LEVEL,
+		cookieSecure: result.data.COOKIE_SECURE,
 	};
 }

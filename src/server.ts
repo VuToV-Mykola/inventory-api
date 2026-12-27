@@ -7,7 +7,11 @@ import { openDatabase } from "./shared/db/database.js";
 const config = loadConfig(process.env);
 const logger = pino({ level: config.logLevel });
 const connection = openDatabase(config.databasePath);
-const app = createApp({ db: connection.db, logger });
+const app = createApp({
+	db: connection.db,
+	logger,
+	cookieSecure: config.cookieSecure,
+});
 
 // Express 5 передає сюди й помилку запуску, наприклад зайнятий порт
 const server = app.listen(config.port, (error?: Error) => {
