@@ -37,6 +37,10 @@ function movementError(refusal: RefusedRecording) {
 			return new HttpError(400, "Invalid request", {
 				quantity: refusal.message,
 			});
+		case "insufficient stock":
+			return new HttpError(409, "Not enough in stock", {
+				quantity: `Only ${refusal.available} available`,
+			});
 	}
 }
 
@@ -84,31 +88,37 @@ export function createStockRouter(db: Database) {
 		res.json(toProductResponse(product));
 	});
 
-	router.post(
-		"/products/:id/receipts",
-		requireRole("manager", "worker"),
-		json(),
-		(req, res) => {
-			const productId = parseId(req.params.id, productNotFound);
-			// Ключ перевіряємо разом із тілом, щоб назвати всі помилки одразу
-			const input = newMovementSchema.safeParse({
-				...req.body,
-				[keyHeader]: req.get(keyHeader),
-			});
-			if (!input.success) throw invalidRequest(input.error);
+	// Правила для обох типів однакові, крім перевірки залишку в recordMovement
+	for (const [path, type] of [
+		["receipts", "receipt"],
+		["issues", "issue"],
+	] as const) {
+		router.post(
+			`/products/:id/${path}`,
+			requireRole("manager", "worker"),
+			json(),
+			(req, res) => {
+				const productId = parseId(req.params.id, productNotFound);
+				// Ключ перевіряємо разом із тілом, щоб назвати всі помилки одразу
+				const input = newMovementSchema.safeParse({
+					...req.body,
+					[keyHeader]: req.get(keyHeader),
+				});
+				if (!input.success) throw invalidRequest(input.error);
 
-			const recording = recordMovement(db, {
-				productId,
-				employeeId: res.locals.employee.id,
-				type: "receipt",
-				input: input.data,
-			});
-			if (!recording.ok) throw movementError(recording);
-			res
-				.status(recording.repeated ? 200 : 201)
-				.json(toMovementResponse(recording.recorded));
-		},
-	);
+				const recording = recordMovement(db, {
+					productId,
+					employeeId: res.locals.employee.id,
+					type,
+					input: input.data,
+				});
+				if (!recording.ok) throw movementError(recording);
+				res
+					.status(recording.repeated ? 200 : 201)
+					.json(toMovementResponse(recording.recorded));
+			},
+		);
+	}
 
 	return router;
 }

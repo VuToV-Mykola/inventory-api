@@ -106,6 +106,18 @@ export function recordMovement(
 				return { ok: false, reason: "invalid quantity", message } as const;
 			}
 
+			if (type === "issue") {
+				// Запис уже заблоковано, тому інша видача не зменшить залишок до запису цієї
+				const available = stockLevels(tx, [productId]).get(productId) ?? 0;
+				if (toThousandths(quantity) > available) {
+					return {
+						ok: false,
+						reason: "insufficient stock",
+						available: available / 1000,
+					} as const;
+				}
+			}
+
 			const { id } = tx
 				.insert(movements)
 				.values({

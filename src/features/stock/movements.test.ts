@@ -95,16 +95,25 @@ interface Sender {
 	cookie?: string;
 }
 
-function receive(
+function record(
+	path: "receipts" | "issues",
 	product: number | string,
 	movement: object,
 	{ key = randomUUID(), cookie = workerCookie }: Sender = {},
 ) {
 	return request(app)
-		.post(`/products/${product}/receipts`)
+		.post(`/products/${product}/${path}`)
 		.set("Cookie", cookie)
 		.set("Idempotency-Key", key)
 		.send(movement);
+}
+
+function receive(product: number | string, movement: object, sender?: Sender) {
+	return record("receipts", product, movement, sender);
+}
+
+function issue(product: number | string, movement: object, sender?: Sender) {
+	return record("issues", product, movement, sender);
 }
 
 async function stockOf(product: number) {
@@ -460,4 +469,221 @@ describe("repeated request", () => {
 
 		expect(response.status).toBe(401);
 	});
+});
+
+describe("issue", () => {
+	test("returns the movement and lowers the stock level", async () => {
+		await receive(sugar, { quantity: 5 });
+
+		const response = await issue(sugar, { quantity: 1.5, comment: " Sale " });
+
+		expect(response.status).toBe(201);
+		expect(response.body).toEqual({
+			id: 2,
+			type: "issue",
+			quantity: 1.5,
+			comment: "Sale",
+			createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/),
+			employee: petro,
+		});
+		expect(await stockOf(sugar)).toBe(3.5);
+	});
+
+	// Звичайне віднімання дає 0.09999999999999998
+	test("subtracts fractional quantities exactly", async () => {
+		await receive(sugar, { quantity: 0.3 });
+		await issue(sugar, { quantity: 0.1 });
+		await issue(sugar, { quantity: 0.1 });
+
+		expect(await stockOf(sugar)).toBe(0.1);
+	});
+
+	test("can take the whole stock level", async () => {
+		await receive(sugar, { quantity: 0.1 });
+		await receive(sugar, { quantity: 0.2 });
+
+		const response = await issue(sugar, { quantity: 0.3 });
+
+		expect(response.status).toBe(201);
+		expect(await stockOf(sugar)).toBe(0);
+	});
+
+	test.each([
+		[1.005, 1.006],
+		[3, 1_000_000],
+	])("with the stock level %d is refused for %d", async (stock, quantity) => {
+		await receive(sugar, { quantity: stock });
+
+		const response = await issue(sugar, { quantity });
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: {
+				message: "Not enough in stock",
+				fields: { quantity: `Only ${stock} available` },
+			},
+		});
+		expect(await stockOf(sugar)).toBe(stock);
+	});
+
+	test("does not count the stock of another product", async () => {
+		await receive(sugar, { quantity: 5 });
+
+		const response = await issue(cups, { quantity: 1 });
+
+		expect(response.status).toBe(409);
+		expect(response.body.error.fields).toEqual({
+			quantity: "Only 0 available",
+		});
+	});
+
+	test("succeeds only once when there is not enough for two at the same time", async () => {
+		await receive(cups, { quantity: 5 });
+
+		const responses = await Promise.all([
+			issue(cups, { quantity: 3 }),
+			issue(cups, { quantity: 3 }),
+		]);
+
+		expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+		expect(await stockOf(cups)).toBe(2);
+	});
+
+	test("returns the recorded movement for a repeat when the stock is used up", async () => {
+		const key = randomUUID();
+		await receive(cups, { quantity: 3 });
+		const first = await issue(cups, { quantity: 3 }, { key });
+
+		const repeat = await issue(cups, { quantity: 3 }, { key });
+
+		expect(first.status).toBe(201);
+		expect(repeat.status).toBe(200);
+		expect(repeat.body).toEqual(first.body);
+		expect(await stockOf(cups)).toBe(0);
+	});
+
+	test("does not accept the key of a receipt", async () => {
+		const key = randomUUID();
+		await receive(cups, { quantity: 3 }, { key });
+
+		const response = await issue(cups, { quantity: 3 }, { key });
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: {
+				message: "Idempotency-Key was already used for a different movement",
+			},
+		});
+		expect(await stockOf(cups)).toBe(3);
+	});
+
+	test("can use the key again after a refusal for insufficient stock", async () => {
+		const key = randomUUID();
+		expect((await issue(cups, { quantity: 1 }, { key })).status).toBe(409);
+		await receive(cups, { quantity: 1 });
+
+		expect((await issue(cups, { quantity: 1 }, { key })).status).toBe(201);
+		expect(await stockOf(cups)).toBe(0);
+	});
+
+	test("corrects a mistaken receipt, and a receipt corrects a mistaken issue", async () => {
+		await receive(cups, { quantity: 50 });
+		await issue(cups, { quantity: 45 });
+		expect(await stockOf(cups)).toBe(5);
+
+		await issue(cups, { quantity: 4 });
+		await receive(cups, { quantity: 3 });
+		expect(await stockOf(cups)).toBe(4);
+	});
+
+	test("names a missing key and every invalid field", async () => {
+		const response = await issue(
+			cups,
+			{ quantity: 0, comment: "я".repeat(501) },
+			{ key: "" },
+		);
+
+		expect(response.status).toBe(400);
+		expect(Object.keys(response.body.error.fields).sort()).toEqual([
+			"Idempotency-Key",
+			"comment",
+			"quantity",
+		]);
+	});
+
+	// Залишку немає: неправильна кількість має бути раніше за 409
+	test.each([
+		[cups, 1.5],
+		[sugar, 1.0005],
+	])(
+		"of the product %i is refused for the quantity %d",
+		async (product, quantity) => {
+			const response = await issue(product, { quantity });
+
+			expect(response.status).toBe(400);
+			expect(Object.keys(response.body.error.fields)).toEqual(["quantity"]);
+		},
+	);
+
+	test("ignores the author, time and type in the request", async () => {
+		await receive(cups, { quantity: 1 });
+
+		const response = await issue(cups, {
+			quantity: 1,
+			type: "receipt",
+			createdAt: "2000-01-01T00:00:00.000Z",
+			employeeId: 1,
+		});
+
+		expect(response.body).toMatchObject({ type: "issue", employee: petro });
+		expect(response.body.createdAt).not.toContain("2000-01-01");
+	});
+
+	test("is allowed for a manager", async () => {
+		await register("maria", "manager");
+		const cookie = await signInConfirmed("maria");
+		await receive(cups, { quantity: 1 });
+
+		const response = await issue(cups, { quantity: 1 }, { cookie });
+
+		expect(response.status).toBe(201);
+		expect(response.body.employee.id).toBe(3);
+	});
+
+	test("is refused for an administrator and without a session", async () => {
+		await receive(cups, { quantity: 1 });
+
+		const byAdministrator = await issue(
+			cups,
+			{ quantity: 1 },
+			{ cookie: administratorCookie },
+		);
+		const anonymous = await issue(cups, { quantity: 1 }, { cookie: "" });
+
+		expect(byAdministrator.status).toBe(403);
+		expect(anonymous.status).toBe(401);
+		expect(await stockOf(cups)).toBe(1);
+	});
+
+	test.each(["99", "abc"])("does not find the product %s", async (id) => {
+		const response = await issue(id, { quantity: 1 });
+
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({ error: { message: "Product not found" } });
+	});
+
+	// Друга кількість завелика: 401 має бути раніше за 409
+	test.each([1, 9])(
+		"is refused when the employee has just been deactivated: quantity %i",
+		async (quantity) => {
+			await receive(cups, { quantity: 1 });
+			deactivatePetroBeforeTransaction();
+
+			const response = await issue(cups, { quantity });
+
+			expect(response.status).toBe(401);
+			expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+			expect(await stockOf(cups)).toBe(1);
+		},
+	);
 });
