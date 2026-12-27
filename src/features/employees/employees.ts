@@ -1,13 +1,19 @@
 import Sqlite from "better-sqlite3";
 import { and, asc, count, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
-import { deleteConfirmationCodes } from "../auth/confirmation-codes.js";
+import {
+	confirmedAtFields,
+	deleteConfirmationCode,
+	deleteConfirmationCodes,
+} from "../auth/confirmation-codes.js";
+import { contactTypes } from "../auth/schema.js";
 import {
 	endAllSessions,
 	endOtherSessions,
 	findSessionEmployee,
 } from "../auth/sessions.js";
 import {
+	type ContactChange,
 	type EmployeeInput,
 	employeeInputSchema,
 	normalizeLogin,
@@ -52,7 +58,11 @@ export function isUniqueField(
 }
 
 // Приймає вже нормалізоване значення: так воно зберігається в базі
-export function isTaken(db: Database, field: UniqueField, value: string) {
+export function isTaken(
+	db: Pick<Database, "select">,
+	field: UniqueField,
+	value: string,
+) {
 	return (
 		db
 			.select({ id: employees.id })
@@ -174,6 +184,55 @@ export function activateEmployee(
 			if (!employee) return { ok: false, reason: "unknown employee" } as const;
 			return { ok: true, employee } as const;
 		},
+		{ behavior: "immediate" },
+	);
+}
+
+export function changeContacts(
+	db: Database,
+	{ id, administratorId, contacts }: AccessChange & { contacts: ContactChange },
+) {
+	return db.transaction(
+		(tx) => {
+			// Стоїть першою: деактивований адміністратор не має дізнатися, які контакти зайняті
+			if (!isActive(tx, administratorId)) {
+				return { ok: false, reason: "administrator is deactivated" } as const;
+			}
+
+			const employee = tx
+				.select()
+				.from(employees)
+				.where(eq(employees.id, id))
+				.get();
+			if (!employee) return { ok: false, reason: "unknown employee" } as const;
+
+			const changes = contactTypes.flatMap((contact) => {
+				const value = contacts[contact];
+				return value === undefined || value === employee[contact]
+					? []
+					: [{ contact, value }];
+			});
+			// Запис уже заблоковано, тому між перевіркою і зміною контакт не займуть
+			const takenFields = changes
+				.filter(({ contact, value }) => isTaken(tx, contact, value))
+				.map(({ contact }) => contact);
+			if (takenFields.length > 0) {
+				return { ok: false, reason: "taken contact", takenFields } as const;
+			}
+
+			let corrected = employee;
+			for (const { contact, value } of changes) {
+				corrected = tx
+					.update(employees)
+					.set({ [contact]: value, [confirmedAtFields[contact]]: null })
+					.where(eq(employees.id, id))
+					.returning()
+					.get();
+				deleteConfirmationCode(tx, id, contact);
+			}
+			return { ok: true, employee: corrected } as const;
+		},
+		// Блокує запис від початку, а не після читання адміністратора
 		{ behavior: "immediate" },
 	);
 }

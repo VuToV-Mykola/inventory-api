@@ -96,6 +96,14 @@ function setTime(time: string) {
 	vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
 }
 
+async function changeContacts(contacts: object) {
+	const response = await request(app)
+		.patch(`/employees/${administrator.id}/contacts`)
+		.set("Cookie", cookie)
+		.send(contacts);
+	expect(response.status).toBe(200);
+}
+
 async function receiveCode(session = cookie) {
 	expect((await requestCode("email", session)).status).toBe(202);
 	return emailCode(mail.emails.at(-1));
@@ -193,13 +201,49 @@ describe("a confirmation code", () => {
 		expect(response.body).toEqual(invalidCode);
 	});
 
-	// До тікета 07 адресу не змінити через API, тому змінюємо рядок напряму
 	test("does not confirm an address that it was not sent to", async () => {
 		const code = await receiveCode();
-		connection.db.update(employees).set({ email: "new@example.com" }).run();
+		await changeContacts({ email: "new@example.com" });
 
 		await expectRefusal(code);
 		expect((await get("/auth/me")).body.emailConfirmed).toBe(false);
+	});
+
+	test("is deleted with the change of the email, even when the old one returns", async () => {
+		const code = await receiveCode();
+		await changeContacts({ email: "new@example.com" });
+		await changeContacts({ email: administrator.email });
+
+		await expectRefusal(code);
+		await expectUnconfirmed();
+	});
+
+	test("survives a change of the phone number and an equal email", async () => {
+		const code = await receiveCode();
+		await changeContacts({
+			email: "OLENA@example.com",
+			phone: "+380509998877",
+		});
+
+		expect((await confirm({ code })).status).toBe(200);
+	});
+
+	test("confirms the changed address after a new request", async () => {
+		setTime("2026-03-01T10:00:00Z");
+		await confirm({ code: await receiveCode() });
+		await changeContacts({ email: "new@example.com" });
+
+		setTime("2026-03-01T10:01:00Z");
+		const code = await receiveCode();
+		expect(mail.emails.at(-1)?.to).toEqual(["new@example.com"]);
+		const confirmed = await confirm({ code });
+
+		expect(confirmed.status).toBe(200);
+		expect(confirmed.body).toEqual({
+			...administrator,
+			email: "new@example.com",
+			emailConfirmed: true,
+		});
 	});
 
 	test("does not work after deactivation, even when access returns", async () => {

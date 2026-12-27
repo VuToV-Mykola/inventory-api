@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { contactTypes } from "../auth/schema.js";
 import { employees } from "./schema.js";
 
 const name = z
@@ -62,6 +63,20 @@ export const registrationSchema = employeeInputSchema.extend({
 	),
 });
 
+export const contactChangeSchema = employeeInputSchema
+	.pick({ email: true, phone: true })
+	.partial()
+	.superRefine(({ email, phone }, context) => {
+		if (email !== undefined || phone !== undefined) return;
+		for (const field of contactTypes) {
+			context.addIssue({
+				code: "custom",
+				path: [field],
+				message: "Email or phone is required",
+			});
+		}
+	});
+
 export const passwordChangeSchema = z
 	.object({
 		currentPassword: z.string("Required").min(1, "Required"),
@@ -79,3 +94,4 @@ export type EmployeeInput = z.input<typeof employeeInputSchema>;
 
 // Дані, які вже пройшли перевірку і нормалізацію
 export type Registration = z.output<typeof registrationSchema>;
+export type ContactChange = z.output<typeof contactChangeSchema>;

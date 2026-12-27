@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their email address, and administrators register them and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change their password and confirm their email address, and administrators register them, correct their contacts and control their access; there are no stock features yet.
 
 ## Requirements
 
@@ -77,12 +77,15 @@ To set up the email service, see [Service setup](docs/service-setup.md).
 | -------------------------------- | ---------------------- | -------------------------- |
 | `POST /employees`                | administrator          | 201, new employee          |
 | `GET /employees`                 | administrator, manager | 200, one page of employees |
+| `PATCH /employees/:id/contacts`  | administrator          | 200, employee              |
 | `POST /employees/:id/deactivate` | administrator          | 200, employee              |
 | `POST /employees/:id/activate`   | administrator          | 200, employee              |
 
 `POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
 
 `GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+`PATCH /employees/:id/contacts` takes JSON with `email`, `phone` or both, under the same rules as registration. A changed contact becomes unconfirmed, and the code sent to the old value stops working. A value equal to the current one changes nothing. The employee's sessions keep working, and the next sign-in needs the new contact or the username. A contact that belongs to another employee responds 409 and names the field in `error.fields`; then neither contact changes. The contacts of a deactivated employee can be corrected too.
 
 Deactivation ends all of the employee's sessions at once and prevents new ones. The employee stays in the list. Activation allows sign-in again, but does not restore the earlier sessions. Repeating either action changes nothing. An unknown employee responds 404, and an administrator who deactivates themselves receives 409.
 

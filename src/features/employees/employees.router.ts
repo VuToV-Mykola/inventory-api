@@ -3,9 +3,10 @@ import { z } from "zod";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { requireRole } from "../auth/role-check.js";
-import { registrationSchema } from "./employee-input.js";
+import { contactChangeSchema, registrationSchema } from "./employee-input.js";
 import {
 	activateEmployee,
+	changeContacts,
 	deactivateEmployee,
 	listEmployees,
 	registerEmployee,
@@ -43,6 +44,14 @@ function employeeId(value: unknown) {
 	return id.data;
 }
 
+function takenError(message: string, fields: string[]) {
+	return new HttpError(
+		409,
+		message,
+		Object.fromEntries(fields.map((field) => [field, takenMessage])),
+	);
+}
+
 function accessChangeError(
 	reason: "unknown employee" | "administrator is deactivated",
 ) {
@@ -64,13 +73,7 @@ export function createEmployeesRouter(db: Database) {
 
 			const registration = await registerEmployee(db, body.data);
 			if (!registration.ok) {
-				throw new HttpError(
-					409,
-					"Employee already exists",
-					Object.fromEntries(
-						registration.takenFields.map((field) => [field, takenMessage]),
-					),
-				);
+				throw takenError("Employee already exists", registration.takenFields);
 			}
 			res.status(201).json(toEmployeeResponse(registration.employee));
 		},
@@ -118,6 +121,29 @@ export function createEmployeesRouter(db: Database) {
 			});
 			if (!activation.ok) throw accessChangeError(activation.reason);
 			res.json(toEmployeeResponse(activation.employee));
+		},
+	);
+
+	router.patch(
+		"/employees/:id/contacts",
+		requireRole("administrator"),
+		json(),
+		(req, res) => {
+			const id = employeeId(req.params.id);
+			const body = contactChangeSchema.safeParse(req.body ?? {});
+			if (!body.success) throw invalidRequest(body.error);
+
+			const change = changeContacts(db, {
+				id,
+				administratorId: res.locals.employee.id,
+				contacts: body.data,
+			});
+			if (!change.ok) {
+				throw change.reason === "taken contact"
+					? takenError("Contact already taken", change.takenFields)
+					: accessChangeError(change.reason);
+			}
+			res.json(toEmployeeResponse(change.employee));
 		},
 	);
 

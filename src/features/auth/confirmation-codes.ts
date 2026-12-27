@@ -8,7 +8,7 @@ import { findSessionEmployee } from "./sessions.js";
 export const codeLifetimeMinutes = 10;
 const maxFailedAttempts = 5;
 
-const confirmedAtFields = {
+export const confirmedAtFields = {
 	email: "emailConfirmedAt",
 	phone: "phoneConfirmedAt",
 } as const;
@@ -113,6 +113,15 @@ export function confirmContact(
 		},
 		{ behavior: "immediate" },
 	);
+}
+
+// Приймає транзакцію: код має зникати разом зі старим значенням контакту
+export function deleteConfirmationCode(
+	db: Pick<Database, "delete">,
+	employeeId: number,
+	contact: ContactType,
+) {
+	db.delete(confirmationCodes).where(isCodeFor(employeeId, contact)).run();
 }
 
 // Приймає транзакцію: коди мають зникати разом із доступом працівника

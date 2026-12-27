@@ -556,3 +556,228 @@ describe.each(["deactivate", "activate"] as const)(
 		);
 	},
 );
+
+function changeContacts(
+	id: number | string,
+	contacts: object,
+	cookie = administratorCookie,
+) {
+	return request(app)
+		.patch(`/employees/${id}/contacts`)
+		.set("Cookie", cookie)
+		.send(contacts);
+}
+
+describe("contact correction", () => {
+	const confirmedPetro = {
+		...registeredPetro,
+		emailConfirmed: true,
+		phoneConfirmed: true,
+	};
+
+	// Контакти підтверджуємо напряму: телефон через API ще не підтвердити
+	beforeEach(async () => {
+		await register(petro);
+		connection.db
+			.update(employees)
+			.set({ emailConfirmedAt: new Date(), phoneConfirmedAt: new Date() })
+			.where(eq(employees.id, 2))
+			.run();
+	});
+
+	test.each([
+		[
+			"email",
+			{ email: " New@Example.com " },
+			{ email: "new@example.com", emailConfirmed: false },
+		],
+		[
+			"phone number",
+			{ phone: "+380 (50) 999-88-77" },
+			{ phone: "+380509998877", phoneConfirmed: false },
+		],
+		[
+			"email and phone number",
+			{ email: "new@example.com", phone: "+380509998877" },
+			{
+				email: "new@example.com",
+				emailConfirmed: false,
+				phone: "+380509998877",
+				phoneConfirmed: false,
+			},
+		],
+	])(
+		"makes only the changed %s unconfirmed",
+		async (_name, contacts, changed) => {
+			const response = await changeContacts(2, contacts);
+
+			expect(response.status).toBe(200);
+			expect(response.body).toEqual({ ...confirmedPetro, ...changed });
+			const me = await currentEmployee(await signIn("petro.bondar"));
+			expect(me.body).toEqual(response.body);
+		},
+	);
+
+	// Ті самі правила, що й у реєстрації
+	test.each([
+		["email", "petro"],
+		["email", null],
+		["phone", "0501112233"],
+		["phone", null],
+	])("refuses the invalid %s %j and changes nothing", async (field, value) => {
+		const response = await changeContacts(2, {
+			email: "new@example.com",
+			phone: "+380509998877",
+			[field]: value,
+		});
+
+		expect(response.status).toBe(400);
+		expect(Object.keys(response.body.error.fields)).toEqual([field]);
+		await expectPetro(confirmedPetro);
+	});
+
+	test.each([{}, { mail: "new@example.com" }])(
+		"needs an email or a phone number: %j",
+		async (contacts) => {
+			const response = await changeContacts(2, contacts);
+
+			expect(response.status).toBe(400);
+			expect(response.body).toEqual({
+				error: {
+					message: "Invalid request",
+					fields: {
+						email: "Email or phone is required",
+						phone: "Email or phone is required",
+					},
+				},
+			});
+		},
+	);
+
+	test("keeps the confirmation when the values are equal after normalization", async () => {
+		const response = await changeContacts(2, {
+			email: " PETRO@example.com ",
+			phone: "+38 050 111 22 33",
+		});
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual(confirmedPetro);
+	});
+
+	test("changes only the value that differs when both are sent", async () => {
+		const response = await changeContacts(2, {
+			email: "new@example.com",
+			phone: petro.phone,
+		});
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual({
+			...confirmedPetro,
+			email: "new@example.com",
+			emailConfirmed: false,
+		});
+	});
+
+	test.each([
+		[["email"], { email: "MARIA@example.com", phone: "+380509998877" }],
+		[["phone"], { email: "new@example.com", phone: "+38 050 222 33 44" }],
+		[["email", "phone"], { email: maria.email, phone: maria.phone }],
+	])(
+		"refuses contacts of another employee and names %s",
+		async (fields, contacts) => {
+			await register(maria);
+
+			const response = await changeContacts(2, contacts);
+
+			expect(response.status).toBe(409);
+			expect(response.body).toEqual({
+				error: {
+					message: "Contact already taken",
+					fields: Object.fromEntries(
+						fields.map((field) => [field, "Already taken"]),
+					),
+				},
+			});
+			await expectPetro(confirmedPetro);
+		},
+	);
+
+	test.each(["99", "abc"])("does not find the employee %s", async (id) => {
+		const response = await changeContacts(id, { email: "new@example.com" });
+
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({ error: { message: "Employee not found" } });
+	});
+
+	test("keeps the sessions and replaces the login", async () => {
+		const cookie = await signIn("petro@example.com");
+
+		await changeContacts(2, {
+			email: "new@example.com",
+			phone: "+380509998877",
+		});
+
+		expect((await currentEmployee(cookie)).status).toBe(200);
+		await signIn("new@example.com");
+		await signIn("+380509998877");
+		for (const login of [petro.email, petro.phone]) {
+			const response = await request(app)
+				.post("/auth/login")
+				.send({ login, password });
+			expect(response.status).toBe(401);
+		}
+	});
+
+	test("is allowed for a deactivated employee and does not return access", async () => {
+		await changeAccess("deactivate", 2);
+
+		const response = await changeContacts(2, { email: "new@example.com" });
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual({
+			...confirmedPetro,
+			email: "new@example.com",
+			emailConfirmed: false,
+			active: false,
+		});
+	});
+
+	// Друга адреса зайнята: 401 має бути раніше за 409, щоб не видати чужі контакти
+	test.each(["new@example.com", administrator.email])(
+		"is refused when the administrator has just been deactivated: %s",
+		async (email) => {
+			const petroCookie = await signIn("petro.bondar");
+			deactivateAdministratorBeforeTransaction();
+
+			const response = await changeContacts(2, { email });
+
+			expect(response.status).toBe(401);
+			expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+			expect((await currentEmployee(petroCookie)).body).toEqual(confirmedPetro);
+		},
+	);
+
+	test.each(["manager", "worker"])(
+		"is refused for the role %s",
+		async (role) => {
+			await register({ ...maria, role });
+
+			const response = await changeContacts(
+				2,
+				{ email: "new@example.com" },
+				await signIn("maria"),
+			);
+
+			expect(response.status).toBe(403);
+			expect(response.body).toEqual({
+				error: { message: "Your role does not allow this action" },
+			});
+			await expectPetro(confirmedPetro);
+		},
+	);
+
+	async function expectPetro(expected: object) {
+		const me = await currentEmployee(await signIn("petro.bondar"));
+		expect(me.body).toEqual(expected);
+	}
+});
