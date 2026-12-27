@@ -21,14 +21,18 @@ interface AppDependencies {
 	db: Database;
 	logger: Logger;
 	cookieSecure?: boolean;
+	trustProxy?: number;
 }
 
 export function createApp({
 	db,
 	logger,
 	cookieSecure = true,
+	trustProxy = 0,
 }: AppDependencies) {
 	const app = express();
+	// Кількість проксі, а не true: інакше клієнт сам обирав би свою адресу
+	app.set("trust proxy", trustProxy);
 
 	app.use(pinoHttp({ logger, redact: secretHeaders }));
 	app.use(createHealthRouter(db, logger));

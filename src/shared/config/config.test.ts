@@ -8,6 +8,7 @@ describe("loadConfig", () => {
 			databasePath: "./data/inventory.db",
 			logLevel: "info",
 			cookieSecure: true,
+			trustProxy: 0,
 		});
 	});
 
@@ -18,12 +19,14 @@ describe("loadConfig", () => {
 				DATABASE_PATH: "/tmp/shop.db",
 				LOG_LEVEL: "debug",
 				COOKIE_SECURE: "false",
+				TRUST_PROXY: "2",
 			}),
 		).toEqual({
 			port: 8080,
 			databasePath: "/tmp/shop.db",
 			logLevel: "debug",
 			cookieSecure: false,
+			trustProxy: 2,
 		});
 	});
 
@@ -35,6 +38,9 @@ describe("loadConfig", () => {
 		["LOG_LEVEL", "loud"],
 		["COOKIE_SECURE", ""],
 		["COOKIE_SECURE", "no"],
+		["TRUST_PROXY", ""],
+		["TRUST_PROXY", "-1"],
+		["TRUST_PROXY", "true"],
 	])("rejects %s=%j and names the variable", (name, value) => {
 		expect(() => loadConfig({ [name]: value })).toThrow(name);
 	});

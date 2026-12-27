@@ -49,6 +49,8 @@ Use the same command to create another administrator when nobody can sign in.
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
+Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Above a limit, sign-in responds 429 even with the correct password, and the `Retry-After` header gives the number of seconds to wait. The `RateLimit` and `RateLimit-Policy` headers describe the limits. Only 401 responses count as failed sign-ins. The counters are kept in memory, so a restart clears them.
+
 Every address except `GET /health` and `POST /auth/login` responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
 
 ## Configuration
@@ -61,8 +63,14 @@ All variables are optional. To change them, copy `.env.example` to `.env`.
 | `DATABASE_PATH` | `./data/inventory.db` | SQLite database file                                           |
 | `LOG_LEVEL`     | `info`                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `COOKIE_SECURE` | `true`                | Send the session cookie only over HTTPS: `true` or `false`     |
+| `TRUST_PROXY`   | `0`                   | Number of reverse proxies in front of the API                  |
 
 With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, and requests after sign-in respond 401. For local development over HTTP set `COOKIE_SECURE=false`. Keep `true` in production.
+
+`TRUST_PROXY` must match the real deployment, because the sign-in limits depend on the client's IP address. With `0` the API uses the address of the connection and ignores the `X-Forwarded-For` header.
+
+- If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
+- If the value is too high, a client can forge its address and avoid the limits.
 
 ## Commands
 

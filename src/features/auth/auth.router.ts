@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type CookieOptions, json, Router } from "express";
+import { type CookieOptions, Router } from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Database } from "../../shared/db/database.js";
@@ -11,6 +11,7 @@ import {
 import { hashPassword, verifyPassword } from "../employees/password.js";
 import { sessionCookieName } from "./session-check.js";
 import { endSession, startSession } from "./sessions.js";
+import { limitSignIns } from "./sign-in-limits.js";
 
 const required = z.string("Required").min(1, "Required");
 const loginSchema = z.object({ login: required, password: required });
@@ -35,7 +36,8 @@ export function createLoginRouter({
 	// Для невідомого логіну перевіряємо цей хеш: час відповіді не видає різниці
 	const dummyHash = hashPassword(randomUUID());
 
-	router.post("/auth/login", json(), async (req, res) => {
+	// limitSignIns також розбирає тіло запиту
+	router.post("/auth/login", ...limitSignIns(logger), async (req, res) => {
 		const body = loginSchema.safeParse(req.body ?? {});
 		if (!body.success) {
 			throw new HttpError(

@@ -153,6 +153,176 @@ describe("sign-in", () => {
 	});
 });
 
+describe("sign-in limits", () => {
+	async function failSignIns(login: string, attempts: number) {
+		for (let attempt = 0; attempt < attempts; attempt += 1) {
+			expect((await signIn(login, "wrong password")).status).toBe(401);
+		}
+	}
+
+	test("refuse a login after 10 failed attempts, even with the correct password", async () => {
+		setTime("2026-03-01T10:00:00Z");
+		await failSignIns("olena-koval", 10);
+
+		const response = await signIn("olena-koval");
+
+		expect(response.status).toBe(429);
+		expect(response.body).toEqual({
+			error: { message: "Too many failed sign-in attempts, try again later" },
+		});
+		expect(response.get("Retry-After")).toBe("900");
+		expect(response.get("Set-Cookie")).toBeUndefined();
+	});
+
+	test("do not lock out a colleague with the same IP address", async () => {
+		await failSignIns("petro", 10);
+
+		expect((await signIn("petro")).status).toBe(429);
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("refuse every sign-in from an IP address after 100 failed attempts", async () => {
+		await Promise.all(
+			Array.from({ length: 10 }, (_, index) =>
+				failSignIns(`employee-${index}`, 10),
+			),
+		);
+
+		const response = await signIn("olena-koval");
+
+		expect(response.status).toBe(429);
+		expect(response.body).toEqual({
+			error: { message: "Too many failed sign-in attempts, try again later" },
+		});
+	}, 30_000);
+
+	test("do not count refused attempts towards the IP address", async () => {
+		await failSignIns("petro", 10);
+		for (let attempt = 0; attempt < 100; attempt += 1) {
+			expect((await signIn("petro")).status).toBe(429);
+		}
+
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("do not count successful sign-ins", async () => {
+		await failSignIns("olena-koval", 9);
+		for (let attempt = 0; attempt < 11; attempt += 1) {
+			expect((await signIn("olena-koval")).status).toBe(200);
+		}
+
+		await failSignIns("olena-koval", 1);
+		expect((await signIn("olena-koval")).status).toBe(429);
+	});
+
+	test.each([
+		["olena-koval", "OLENA-Koval"],
+		["+380671234567", "+380 (67) 123-45-67"],
+	])("count %s and %s as one login", async (login, sameLogin) => {
+		await failSignIns(login, 5);
+		await failSignIns(sameLogin, 5);
+
+		expect((await signIn(login)).status).toBe(429);
+		expect((await signIn(sameLogin)).status).toBe(429);
+	});
+
+	test("do not count invalid requests", async () => {
+		for (let attempt = 0; attempt < 11; attempt += 1) {
+			expect((await signIn("olena-koval", "")).status).toBe(400);
+		}
+
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("cannot be avoided with parallel attempts", async () => {
+		const responses = await Promise.all(
+			Array.from({ length: 20 }, () => signIn("olena-koval", "wrong password")),
+		);
+
+		const checked = responses.filter(({ status }) => status === 401);
+		expect(checked).toHaveLength(10);
+	});
+
+	test("write the reason to the log, without the login", async () => {
+		let log = "";
+		app = createApp({
+			db: connection.db,
+			logger: pino({ level: "warn" }, { write: (line) => (log += line) }),
+		});
+		await failSignIns("olena-koval", 10);
+		await signIn("olena-koval");
+
+		expect(log).toContain('"reason":"login limit","msg":"Sign-in refused"');
+		expect(log).not.toContain("olena-koval");
+	});
+
+	test("end after 15 minutes", async () => {
+		setTime("2026-03-01T10:00:00Z");
+		await failSignIns("olena-koval", 10);
+
+		setTime("2026-03-01T10:14:59Z");
+		expect((await signIn("olena-koval")).status).toBe(429);
+		setTime("2026-03-01T10:15:00Z");
+		expect((await signIn("olena-koval")).status).toBe(200);
+	});
+
+	test("are described in the response headers", async () => {
+		const response = await signIn("olena-koval", "wrong password");
+
+		expect(response.get("RateLimit")).toContain("r=99;");
+		expect(response.get("RateLimit")).toContain("r=9;");
+		expect(response.get("RateLimit-Policy")).toContain("q=100; w=900;");
+		expect(response.get("RateLimit-Policy")).toContain("q=10; w=900;");
+	});
+
+	describe("with a forwarded address", () => {
+		function signInFrom(forwardedFor: string, secret: string) {
+			return signIn("olena-koval", secret).set("X-Forwarded-For", forwardedFor);
+		}
+
+		async function failSignInsFrom(forwardedFor: string) {
+			for (let attempt = 0; attempt < 10; attempt += 1) {
+				const response = await signInFrom(forwardedFor, "wrong password");
+				expect(response.status).toBe(401);
+			}
+		}
+
+		test("ignore it by default", async () => {
+			await failSignInsFrom("203.0.113.1");
+
+			expect((await signInFrom("203.0.113.2", password)).status).toBe(429);
+		});
+
+		test("use the address added by a trusted proxy", async () => {
+			app = createApp({
+				db: connection.db,
+				logger: silentLogger,
+				trustProxy: 1,
+			});
+			await failSignInsFrom("203.0.113.1");
+
+			expect((await signInFrom("203.0.113.2", password)).status).toBe(200);
+			// Початок списку надсилає клієнт, проксі додає лише останню адресу
+			const forged = await signInFrom("203.0.113.9, 203.0.113.1", password);
+			expect(forged.status).toBe(429);
+		});
+
+		test("count IPv6 addresses of one /56 network as one", async () => {
+			app = createApp({
+				db: connection.db,
+				logger: silentLogger,
+				trustProxy: 1,
+			});
+			await failSignInsFrom("2001:db8:0:1::1");
+
+			const sameNetwork = await signInFrom("2001:db8:0:2::1", password);
+			expect(sameNetwork.status).toBe(429);
+			const otherNetwork = await signInFrom("2001:db8:0:100::1", password);
+			expect(otherNetwork.status).toBe(200);
+		});
+	});
+});
+
 describe("session cookie", () => {
 	test("is protected and expires with the session", async () => {
 		setTime("2026-03-01T10:00:00Z");

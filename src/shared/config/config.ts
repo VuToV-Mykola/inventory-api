@@ -12,6 +12,12 @@ const envSchema = z.object({
 		.enum(["true", "false"])
 		.default("true")
 		.transform((value) => value === "true"),
+	// Не z.coerce.number(): він перетворює "" на 0
+	TRUST_PROXY: z
+		.string()
+		.regex(/^\d+$/, "Must be a whole number, 0 or greater")
+		.default("0")
+		.transform(Number),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -28,5 +34,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
 		databasePath: result.data.DATABASE_PATH,
 		logLevel: result.data.LOG_LEVEL,
 		cookieSecure: result.data.COOKIE_SECURE,
+		trustProxy: result.data.TRUST_PROXY,
 	};
 }

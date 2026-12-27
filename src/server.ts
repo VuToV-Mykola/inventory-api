@@ -12,6 +12,7 @@ const app = createApp({
 	db: connection.db,
 	logger,
 	cookieSecure: config.cookieSecure,
+	trustProxy: config.trustProxy,
 });
 
 // Express 5 передає сюди й помилку запуску, наприклад зайнятий порт
