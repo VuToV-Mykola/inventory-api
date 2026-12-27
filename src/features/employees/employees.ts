@@ -72,6 +72,20 @@ export function isTaken(
 	);
 }
 
+// Помилки для відповіді: ключ це назва зайнятого поля.
+// Викликають у транзакції, яка блокує запис: до її кінця значення не займуть
+function takenFieldErrors(
+	db: Pick<Database, "select">,
+	fields: readonly UniqueField[],
+	values: Pick<Employee, UniqueField>,
+): Record<string, string> {
+	return Object.fromEntries(
+		fields
+			.filter((field) => isTaken(db, field, values[field]))
+			.map((field) => [field, takenMessage]),
+	);
+}
+
 export async function registerEmployee(
 	db: Database,
 	{
@@ -82,12 +96,9 @@ export async function registerEmployee(
 	const passwordHash = await hashPassword(password);
 
 	return writeAsAuthor(db, author, (tx) => {
-		// Запис уже заблоковано, тому між перевіркою і додаванням поля не займуть
-		const takenFields = uniqueFields.filter((field) =>
-			isTaken(tx, field, fields[field]),
-		);
-		if (takenFields.length > 0) {
-			return { ok: false, reason: "taken fields", takenFields } as const;
+		const errors = takenFieldErrors(tx, uniqueFields, fields);
+		if (Object.keys(errors).length > 0) {
+			return { ok: false, reason: "refused fields", fields: errors } as const;
 		}
 
 		const employee = insertEmployee(tx, { ...fields, passwordHash });
@@ -174,20 +185,15 @@ export function changeEmployee(
 			.get();
 		if (!employee) return { ok: false, reason: "unknown employee" } as const;
 
-		const fields: Record<string, string> = {};
-		for (const field of uniqueFields) {
-			const value = change[field];
-			if (value === undefined || value === employee[field]) continue;
-			// Запис уже заблоковано, тому між перевіркою і зміною значення не займуть
-			if (isTaken(tx, field, value)) fields[field] = takenMessage;
-		}
+		// Ненадіслане поле тут має поточне значення, тому не вважається зміненим
+		const next = { ...employee, ...change };
+		const isChanged = (field: keyof EmployeeChange) =>
+			next[field] !== employee[field];
+
+		const fields = takenFieldErrors(tx, uniqueFields.filter(isChanged), next);
 		// Автор кожної зміни лишається активним адміністратором, тому в крамниці
 		// завжди є хоча б один. Власна незмінена роль не є зміною
-		if (
-			id === administrator.id &&
-			change.role !== undefined &&
-			change.role !== employee.role
-		) {
+		if (id === administrator.id && isChanged("role")) {
 			fields.role = "You cannot change your own role";
 		}
 		if (Object.keys(fields).length > 0) {
@@ -196,9 +202,7 @@ export function changeEmployee(
 
 		// Надіслані поля пишемо одним записом. Рівне значення контакту нічого не скидає
 		const values: Partial<Employee> = { ...change };
-		for (const contact of contactTypes) {
-			const value = change[contact];
-			if (value === undefined || value === employee[contact]) continue;
+		for (const contact of contactTypes.filter(isChanged)) {
 			values[confirmedAtFields[contact]] = null;
 			deleteConfirmationCode(tx, id, contact);
 			if (contact === "email") deletePasswordReset(tx, id);

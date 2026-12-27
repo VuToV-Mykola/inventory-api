@@ -14,7 +14,6 @@ import {
 	deactivateEmployee,
 	listEmployees,
 	registerEmployee,
-	takenMessage,
 	toEmployeeResponse,
 } from "./employees.js";
 
@@ -24,14 +23,6 @@ function employeeNotFound() {
 
 function employeeId(value: unknown) {
 	return parseId(value, employeeNotFound);
-}
-
-function takenError(message: string, fields: string[]) {
-	return new HttpError(
-		409,
-		message,
-		Object.fromEntries(fields.map((field) => [field, takenMessage])),
-	);
 }
 
 export function createEmployeesRouter(db: Database) {
@@ -51,7 +42,11 @@ export function createEmployeesRouter(db: Database) {
 				registration: body.data,
 			});
 			if (!registration.ok) {
-				throw takenError("Employee already exists", registration.takenFields);
+				throw new HttpError(
+					409,
+					"Employee already exists",
+					registration.fields,
+				);
 			}
 			res.status(201).json(toEmployeeResponse(registration.employee));
 		},
