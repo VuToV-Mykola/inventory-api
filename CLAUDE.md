@@ -12,6 +12,10 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Checks before a commit
+
+Before every commit, including one that changes only documents, run the same checks as CI: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. Biome also checks the formatting of Markdown files, including those in `.scratch/`. Commit only when all of them pass. After a push, check the CI result.
+
 ## Ticket completion
 
 After `implement`, a ticket waits for the user's review. Mark it complete only when the user says the review has passed. Then:
