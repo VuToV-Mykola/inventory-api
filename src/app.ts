@@ -12,6 +12,7 @@ import { createPasswordResetRouter } from "./features/auth/password-reset.router
 import { requireSession } from "./features/auth/session-check.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
+import { createStockRouter } from "./features/stock/stock.router.js";
 import type { Database } from "./shared/db/database.js";
 import type { SendEmail } from "./shared/email/email-sender.js";
 import { createErrorHandler, notFoundHandler } from "./shared/http/errors.js";
@@ -77,6 +78,7 @@ export function createApp({
 	app.use(requireConfirmedContacts);
 	app.use(createPasswordRouter({ db, logger }));
 	app.use(createEmployeesRouter(db));
+	app.use(createStockRouter(db));
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));
 
