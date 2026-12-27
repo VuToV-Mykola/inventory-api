@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The page and limit rules exist once, in shared HTTP code, and the employee list uses them
-- [ ] The parsing of an id exists once, in shared HTTP code; each domain keeps its own "not found" message
-- [ ] The check that the acting employee is active exists once and can be used from another domain inside its transaction
-- [ ] All existing tests pass without changes to them
-- [ ] No new dependencies, endpoints or tables
+- [x] The page and limit rules exist once, in shared HTTP code, and the employee list uses them
+- [x] The parsing of an id exists once, in shared HTTP code; each domain keeps its own "not found" message
+- [x] The check that the acting employee is active exists once and can be used from another domain inside its transaction
+- [x] All existing tests pass without changes to them
+- [x] No new dependencies, endpoints or tables
 
 ## Check over the API
 
