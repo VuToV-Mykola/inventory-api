@@ -102,22 +102,22 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### API contract
 
-| Endpoint | Access | Success |
-| --- | --- | --- |
-| `GET /health` | public | unchanged |
-| `POST /auth/login` | public | 200, current employee, session cookie |
-| `POST /auth/logout` | any employee | 204, cookie cleared |
-| `GET /auth/me` | any employee | 200, current employee |
-| `POST /auth/contacts/:contact/code` | any employee | 202, code sent |
-| `POST /auth/contacts/:contact/confirm` | any employee | 200, current employee |
-| `POST /auth/password` | employee with confirmed contacts, or exempt | 204 |
-| `POST /auth/password-reset/request` | public | 202 |
-| `POST /auth/password-reset/confirm` | public | 204 |
-| `POST /employees` | administrator | 201, new employee |
-| `GET /employees` | administrator, manager | 200, all employees, no pagination |
-| `PATCH /employees/:id/contacts` | administrator | 200, employee |
-| `POST /employees/:id/deactivate` | administrator | 200, employee |
-| `POST /employees/:id/activate` | administrator | 200, employee |
+| Endpoint                               | Access                                      | Success                               |
+| -------------------------------------- | ------------------------------------------- | ------------------------------------- |
+| `GET /health`                          | public                                      | unchanged                             |
+| `POST /auth/login`                     | public                                      | 200, current employee, session cookie |
+| `POST /auth/logout`                    | any employee                                | 204, cookie cleared                   |
+| `GET /auth/me`                         | any employee                                | 200, current employee                 |
+| `POST /auth/contacts/:contact/code`    | any employee                                | 202, code sent                        |
+| `POST /auth/contacts/:contact/confirm` | any employee                                | 200, current employee                 |
+| `POST /auth/password`                  | employee with confirmed contacts, or exempt | 204                                   |
+| `POST /auth/password-reset/request`    | public                                      | 202                                   |
+| `POST /auth/password-reset/confirm`    | public                                      | 204                                   |
+| `POST /employees`                      | administrator                               | 201, new employee                     |
+| `GET /employees`                       | administrator, manager                      | 200, all employees, no pagination     |
+| `PATCH /employees/:id/contacts`        | administrator                               | 200, employee                         |
+| `POST /employees/:id/deactivate`       | administrator                               | 200, employee                         |
+| `POST /employees/:id/activate`         | administrator                               | 200, employee                         |
 
 - Sign-in accepts two fields: `login`, which is a username, email or phone number, and `password`.
 - `:contact` is `email` or `phone`. Any other value responds 404.
@@ -222,14 +222,14 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 New variables, validated at startup like the existing ones and documented in the README and in the example environment file:
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `COOKIE_SECURE` | `true` | Send the session cookie only over HTTPS |
-| `TRUST_PROXY` | `0` | Number of reverse proxies in front of the API |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | none | Email server and sender address |
-| `SMTP_USER`, `SMTP_PASSWORD` | none | Email server credentials, optional but only as a pair |
-| `PASSWORD_RESET_URL` | none | Frontend page that the reset link opens; added in ticket 09 and required with SMTP from then on |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_FROM` | none | Twilio credentials and SMS sender; all or none |
+| Variable                                                                   | Default | Meaning                                                                                         |
+| -------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `COOKIE_SECURE`                                                            | `true`  | Send the session cookie only over HTTPS                                                         |
+| `TRUST_PROXY`                                                              | `0`     | Number of reverse proxies in front of the API                                                   |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`                                      | none    | Email server and sender address                                                                 |
+| `SMTP_USER`, `SMTP_PASSWORD`                                               | none    | Email server credentials, optional but only as a pair                                           |
+| `PASSWORD_RESET_URL`                                                       | none    | Frontend page that the reset link opens; added in ticket 09 and required with SMTP from then on |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_FROM` | none    | Twilio credentials and SMS sender; all or none                                                  |
 
 Partial SMTP or Twilio configuration is a startup error.
 
