@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access; there are no stock features yet.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -111,6 +111,66 @@ Deactivation ends all of the employee's sessions at once and prevents new ones. 
 
 A role that does not allow the action responds 403.
 
+## Products
+
+| Endpoint                     | Access                 | Success                   |
+| ---------------------------- | ---------------------- | ------------------------- |
+| `POST /products`             | administrator, manager | 201, new product          |
+| `GET /products`              | all roles              | 200, one page of products |
+| `GET /products/:id`          | all roles              | 200, product              |
+| `PATCH /products/:id`        | administrator, manager | 200, product              |
+| `POST /products/:id/archive` | administrator, manager | 200, product              |
+| `POST /products/:id/restore` | administrator, manager | 200, product              |
+
+A product has `id`, `sku`, `name`, `unit`, `archived` and `stock`. `stock` is the stock level: all receipts minus all issues, calculated from the recorded [movements](#movements). It is never negative. `archived` shows whether the product is [archived](#archiving).
+
+`POST /products` takes JSON with `name`, 1 to 200 characters after trimming, and `unit` (`piece`, `kilogram`, `litre` or `metre`), both required. Invalid data responds 400 and names the fields in `error.fields`. The API assigns the SKU from the id, for example `P-000001`, and ignores `sku` in the request.
+
+Two products cannot have the same name. Names that differ only in letter case, extra spaces or Unicode form count as the same, in Cyrillic as well as in Latin. The name of an archived product stays taken. A taken name responds 409 and names `name` in `error.fields`. The product keeps the name as entered, without spaces at the ends.
+
+`PATCH /products/:id` takes JSON with `name`, `unit` or both, under the same rules as addition. The name can be corrected at any time, and the unit only until the first movement; after that a different unit responds 409 and names `unit` in `error.fields`, even if the stock level is 0. The current unit is always accepted. When one part of the request is refused, nothing changes, and `error.fields` names every refused field. The SKU stays the same.
+
+`GET /products` returns `products`, `page`, `limit` and `total`, in the order in which they were added. It shows only products that are not archived, and `?archived=true` shows only archived ones. `?archived=false` is the default, and any other value responds 400. `total` counts all products that match the filters.
+
+`?search=` finds products whose name or SKU contains the text, for example `?search=000012`. Letter case, extra spaces and Unicode form do not matter. The text is one phrase, so its words must stand together in the same order, and `%` and `_` are ordinary characters. An empty search does not filter, and one longer than 200 characters responds 400. The search works together with `archived` and the pages.
+
+The pages work like those of `GET /employees`. An unknown product responds 404.
+
+A role that does not allow the action responds 403.
+
+### Archiving
+
+Archive a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived; otherwise the response is 409. An archived product keeps its SKU and history, can still be opened and corrected under the same rules, but a new movement of it responds 409. Restoration returns it to the usual list. Repeating either action responds 200 and changes nothing.
+
+### Deactivation during a request
+
+An employee deactivated while their request to change a product or record a movement is in progress receives 401 before any other error, and nothing changes.
+
+## Movements
+
+| Endpoint                      | Access          | Success                             |
+| ----------------------------- | --------------- | ----------------------------------- |
+| `POST /products/:id/receipts` | manager, worker | 201, new movement; 200 for a repeat |
+| `POST /products/:id/issues`   | manager, worker | 201, new movement; 200 for a repeat |
+| `GET /products/:id/movements` | all roles       | 200, one page of movements          |
+
+A receipt brings a quantity of a product into stock, and an issue takes it out for any reason. A mistake is corrected with an opposite movement. A movement has `id`, `type` (`receipt` or `issue`), `quantity`, `comment`, `createdAt` (ISO 8601, UTC) and `employee`, its author, with only `id`, `firstName` and `lastName`. The server sets the time and takes the author from the session; values for them in the request have no effect.
+
+The endpoints that record a movement take JSON with `quantity`, required, and `comment`, optional. `quantity` is a number greater than 0 and at most 1,000,000. It must be whole for a `piece`, and has at most 3 decimal places for the other units; the API never rounds it. Sums are exact. `comment` has at most 500 characters after trimming, and an empty one is returned as `null`. Invalid data responds 400 and names the fields in `error.fields`. An unknown product responds 404.
+
+An issue larger than the stock level responds 409, and `error.fields.quantity` gives the available quantity, for example `Only 3 available`. Nothing is recorded then. An issue of the whole stock level leaves 0.
+
+`GET /products/:id/movements` returns the history of one product: `movements`, `page`, `limit` and `total`, the number of all its movements. The newest movement is first, in the order of recording. The pages work like those of `GET /employees`. Movements of a deactivated employee keep their author. No endpoint changes or deletes a movement.
+
+### Repeated requests
+
+Every request that records a movement needs an `Idempotency-Key` header with a UUID of any version, in any letter case. A missing or malformed key responds 400 and names the header in `error.fields`. Create a new key for each movement, and send the same key again when the response was lost:
+
+- The same key with the same author, product, type, quantity and comment responds 200 with the movement already recorded. Nothing is recorded twice. This also works when the stock level is no longer sufficient for the issue or the product has since been archived.
+- The same key with any difference responds 409.
+
+A key has no time limit. A refused request does not use up its key.
+
 ## Configuration
 
 All variables are optional, but the SMTP and Telegram variables only together, see below. To change them, copy `.env.example` to `.env`.
@@ -170,7 +230,7 @@ src/
   app.ts        builds the Express application
   server.ts     starts and stops the server
   features/     one folder per domain
-  shared/       code used by all domains: config, database, email, Telegram, HTTP errors
+  shared/       code used by all domains: config, database, email, Telegram, HTTP errors and request rules
 drizzle/        generated migrations
 ```
 

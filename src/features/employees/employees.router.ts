@@ -1,7 +1,7 @@
 import { json, Router } from "express";
-import { z } from "zod";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
+import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
 import { requireRole } from "../auth/role-check.js";
 import { contactChangeSchema, registrationSchema } from "./employee-input.js";
 import {
@@ -14,34 +14,12 @@ import {
 	toEmployeeResponse,
 } from "./employees.js";
 
-// Не z.coerce.number(): він приймає також "1e2" і "0x10"
-function wholeNumber(max: number, message: string) {
-	return z
-		.string(message)
-		.regex(/^[1-9]\d*$/, message)
-		.transform(Number)
-		.pipe(z.number().max(max, message));
-}
-
-const listQuerySchema = z.object({
-	page: wholeNumber(
-		Number.MAX_SAFE_INTEGER,
-		"Must be a whole number, 1 or greater",
-	).default(1),
-	limit: wholeNumber(100, "Must be a whole number from 1 to 100").default(20),
-});
-
-const idSchema = wholeNumber(Number.MAX_SAFE_INTEGER, "Invalid id");
-
 function employeeNotFound() {
 	return new HttpError(404, "Employee not found");
 }
 
-// Неправильний id не може належати працівнику, тому відповідь та сама, що й для невідомого
 function employeeId(value: unknown) {
-	const id = idSchema.safeParse(value);
-	if (!id.success) throw employeeNotFound();
-	return id.data;
+	return parseId(value, employeeNotFound);
 }
 
 function takenError(message: string, fields: string[]) {
@@ -88,7 +66,7 @@ export function createEmployeesRouter(db: Database) {
 		"/employees",
 		requireRole("administrator", "manager"),
 		(req, res) => {
-			const query = listQuerySchema.safeParse(req.query);
+			const query = pageQuerySchema.safeParse(req.query);
 			if (!query.success) throw invalidRequest(query.error);
 
 			const { employees, total } = listEmployees(db, query.data);
