@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 (Deactivation and activation)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `.scratch/employee-auth/spec.md`
 
