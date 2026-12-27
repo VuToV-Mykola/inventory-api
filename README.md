@@ -79,6 +79,13 @@ With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, a
 | `npm run db:migrate`        | Apply migrations to the database                |
 | `npm run admin:create`      | Create an administrator                         |
 | `npm run admin:create:prod` | Create an administrator with the compiled build |
+| `npm run clean:macos`       | Delete the `._*` files that macOS creates       |
+
+### `._*` files on macOS
+
+On a disk that cannot store macOS file attributes, for example exFAT, macOS puts them into separate `._*` files next to the originals. They cannot be turned off, but they are safe to delete here. In `node_modules` they can prevent a native package such as `argon2` from loading, and in `.git` they cause `git fsck` errors.
+
+`npm install` deletes them from the whole project. At any other time run `npm run clean:macos`. To avoid them completely, keep the project on an APFS disk.
 
 ## Structure
 

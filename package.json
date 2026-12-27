@@ -8,7 +8,7 @@
 		"node": ">=22.12"
 	},
 	"scripts": {
-		"postinstall": "find node_modules/argon2 -name '._*' -delete",
+		"postinstall": "npm run clean:macos",
 		"dev": "tsx watch src/server.ts | pino-pretty",
 		"build": "tsc -p tsconfig.build.json",
 		"start": "node dist/server.js",
@@ -19,7 +19,8 @@
 		"db:generate": "find drizzle -name '._*' -delete && drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
 		"admin:create": "tsx src/features/employees/create-admin.ts",
-		"admin:create:prod": "node dist/features/employees/create-admin.js"
+		"admin:create:prod": "node dist/features/employees/create-admin.js",
+		"clean:macos": "find . -type f -name '._*' -delete"
 	},
 	"overrides": {
 		"@esbuild-kit/core-utils": {
