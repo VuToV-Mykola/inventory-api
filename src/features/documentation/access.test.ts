@@ -64,6 +64,30 @@ test("the documentation closes when the session ends", async () => {
 	}
 });
 
+test("a reset code without a session does not open the documentation", async () => {
+	await shop.register("petro", "worker");
+	const { code } = await shop.post(
+		"/employees/2/password-reset",
+		shop.administratorCookie,
+		{},
+	);
+
+	for (const path of ["/docs", "/docs/", "/openapi.json"]) {
+		const response = await request(shop.app)
+			.get(path)
+			.set("Authorization", `Bearer ${code}`);
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual({ error: { message: "Unauthorized" } });
+	}
+
+	// Код справжній: відмова не через те, що він не діє
+	const reset = await request(shop.app)
+		.post("/auth/password-reset/confirm")
+		.set("Authorization", `Bearer ${code}`)
+		.send({ newPassword: "a brand new passphrase" });
+	expect(reset.status).toBe(204);
+});
+
 test("the page loads the description only from this server", async () => {
 	const script = await get(
 		"/docs/swagger-ui-init.js",
