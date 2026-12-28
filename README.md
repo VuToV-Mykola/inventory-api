@@ -37,7 +37,7 @@ Employees do not register themselves, so the first administrator is created on t
 
 The command needs an interactive terminal. It asks for the first name, last name, username, email, phone number and password, and asks again when a value is invalid or already taken. The password is not displayed and cannot be passed as an argument.
 
-Use the same command to create another administrator when nobody can sign in.
+When nobody can sign in, do not create another administrator: [reset the password on the server](#reset-on-the-server).
 
 ## Authentication
 
@@ -98,6 +98,19 @@ The reset ends all of the employee's sessions and does not sign them in. Every u
 After 100 responses with 401 to one IP address in 15 minutes, the endpoint responds 429 with the same headers as sign-in, and IP addresses are counted as at sign-in. The counters are separate from those of sign-in, so an employee who reached the sign-in limit can still reset their password. A reset does not clear the sign-in limit.
 
 The log records every issued code and every reset with the ids of the employee and the administrator, without the code, the password or a contact.
+
+#### Reset on the server
+
+An administrator who has nobody to ask for a code resets their own password on the server:
+
+| Where                    | Command                       |
+| ------------------------ | ----------------------------- |
+| Source code              | `npm run password:reset`      |
+| Compiled build (`dist/`) | `npm run password:reset:prod` |
+
+The command needs an interactive terminal. It asks for a username, email address or phone number, shows whose record it found, and continues only after the answer `yes`. Then it asks for the new password twice, under the same rules as at registration. The password is not displayed and cannot be passed as an argument.
+
+The command works only for an active administrator. It ends all of their sessions and withdraws all of their reset codes, and the rest of the record stays the same. The server can keep running. The sign-in limit is not cleared, so after too many failed sign-ins wait 15 minutes or restart the server.
 
 ## Contact confirmation
 
@@ -234,20 +247,22 @@ Without the SMTP variables the server starts with a warning, and email codes are
 
 ## Commands
 
-| Command                     | What it does                                    |
-| --------------------------- | ----------------------------------------------- |
-| `npm run dev`               | Run the server with reload and readable logs    |
-| `npm run build`             | Compile TypeScript to `dist/`                   |
-| `npm start`                 | Run the compiled server                         |
-| `npm test`                  | Run the tests                                   |
-| `npm run typecheck`         | Check types                                     |
-| `npm run lint`              | Check code style                                |
-| `npm run format`            | Fix code style                                  |
-| `npm run db:generate`       | Generate a migration from the schema            |
-| `npm run db:migrate`        | Apply migrations to the database                |
-| `npm run admin:create`      | Create an administrator                         |
-| `npm run admin:create:prod` | Create an administrator with the compiled build |
-| `npm run clean:macos`       | Delete the `._*` files that macOS creates       |
+| Command                       | What it does                                                   |
+| ----------------------------- | -------------------------------------------------------------- |
+| `npm run dev`                 | Run the server with reload and readable logs                   |
+| `npm run build`               | Compile TypeScript to `dist/`                                  |
+| `npm start`                   | Run the compiled server                                        |
+| `npm test`                    | Run the tests                                                  |
+| `npm run typecheck`           | Check types                                                    |
+| `npm run lint`                | Check code style                                               |
+| `npm run format`              | Fix code style                                                 |
+| `npm run db:generate`         | Generate a migration from the schema                           |
+| `npm run db:migrate`          | Apply migrations to the database                               |
+| `npm run admin:create`        | Create an administrator                                        |
+| `npm run admin:create:prod`   | Create an administrator with the compiled build                |
+| `npm run password:reset`      | Reset the password of an administrator                         |
+| `npm run password:reset:prod` | Reset the password of an administrator with the compiled build |
+| `npm run clean:macos`         | Delete the `._*` files that macOS creates                      |
 
 ### `._*` files on macOS
 
