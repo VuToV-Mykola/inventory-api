@@ -28,6 +28,10 @@ tags:
       A new password for an employee who forgot theirs. It differs from a password change, which needs the current password.
   - name: Employees
     description: The record of employees, their roles and their access
+  - name: Products
+    description: The products of the shop with their stock levels
+  - name: Movements
+    description: Receipts, issues and the history of a product
 
 paths:
   /health:
@@ -547,16 +551,7 @@ paths:
                     minimum: 0
                 additionalProperties: false
         "400":
-          description: A query parameter is invalid. `error.fields` names it.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  message: Invalid request
-                  fields:
-                    limit: Must be a whole number from 1 to 100
+          $ref: "#/components/responses/InvalidQuery"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -833,6 +828,467 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /products:
+    post:
+      tags: [Products]
+      operationId: addProduct
+      summary: Add a product
+      description: |
+        For administrators and managers.
+
+        The API assigns the SKU and ignores `sku` in the request. The stock level of a new product is 0.
+
+        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is added.
+      security:
+        - session: [administrator, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, unit]
+              properties:
+                name:
+                  $ref: "#/components/schemas/ProductName"
+                unit:
+                  $ref: "#/components/schemas/Unit"
+      responses:
+        "201":
+          description: The product is added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Another product, possibly an archived one, already has this name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product already exists
+                  fields:
+                    name: Already taken
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: List and search products
+      description: |
+        Open to every role.
+
+        Returns one page of products in the order in which they were added. The search, the archive filter and the pages work together.
+      parameters:
+        - name: search
+          in: query
+          description: |
+            Finds products whose name or SKU contains this text. Letter case, extra spaces and Unicode form do not matter. The text is one phrase, so its words must stand together in the same order, and `%` and `_` are ordinary characters.
+
+            An empty text does not filter. Spaces at the ends do not count towards the length.
+          schema:
+            type: string
+            maxLength: 200
+        - name: archived
+          in: query
+          description: "`false` returns only products that are not archived, and `true` only archived ones."
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of products. A page after the last one is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products, page, limit, total]
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+                  page:
+                    type: integer
+                    minimum: 1
+                  limit:
+                    type: integer
+                    minimum: 1
+                    maximum: 100
+                  total:
+                    description: The number of all products that match the search and the archive filter.
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    get:
+      tags: [Products]
+      operationId: getProduct
+      summary: Get a product
+      description: Open to every role. Returns an archived product too.
+      responses:
+        "200":
+          description: The product with its stock level.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      tags: [Products]
+      operationId: correctProduct
+      summary: Correct a product
+      description: |
+        For administrators and managers.
+
+        Send the name, the unit of measure or both. At least one of them is required, and only what was sent changes. The SKU stays the same.
+
+        The name can be corrected at any time. The unit of measure is fixed after the first movement of the product, even if the stock level is 0, but the current unit is always accepted. An archived product follows the same rules.
+
+        When one part of the request is refused, nothing changes. If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes either.
+      security:
+        - session: [administrator, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: At least one of the fields is required.
+              type: object
+              properties:
+                name:
+                  $ref: "#/components/schemas/ProductName"
+                unit:
+                  $ref: "#/components/schemas/Unit"
+      responses:
+        "200":
+          description: The corrected product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            Another product, possibly an archived one, already has this name, or the unit of measure differs from the current one after the first movement. `error.fields` names every refused field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product cannot be changed
+                  fields:
+                    name: Already taken
+                    unit: Cannot be changed after the first movement
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Products]
+      operationId: archiveProduct
+      summary: Archive a product
+      description: |
+        For administrators and managers.
+
+        Withdraws a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived. It keeps its SKU, name and movements, can still be opened and corrected, but accepts no new movements.
+
+        Archiving an archived product changes nothing and responds 200.
+
+        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes.
+      security:
+        - session: [administrator, manager]
+      responses:
+        "200":
+          description: The archived product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: The stock level of the product is not 0.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product is still in stock
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Products]
+      operationId: restoreProduct
+      summary: Restore an archived product
+      description: |
+        For administrators and managers.
+
+        Returns an archived product to trade, with the same SKU and movements.
+
+        Restoring a product that is not archived changes nothing and responds 200.
+
+        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes.
+      security:
+        - session: [administrator, manager]
+      responses:
+        "200":
+          description: The restored product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/receipts:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Movements]
+      operationId: recordReceipt
+      summary: Record a receipt
+      description: |
+        For administrators, managers and workers.
+
+        Brings a quantity of the product into stock.
+
+        The server sets the time of the movement and takes its author from the session. A movement is never changed or deleted. A mistake is corrected with an opposite movement.
+
+        Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
+
+        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is recorded.
+      security:
+        - session: [administrator, manager, worker]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMovement"
+      responses:
+        "200":
+          $ref: "#/components/responses/RepeatedMovement"
+        "201":
+          description: The movement is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Movement"
+        "400":
+          $ref: "#/components/responses/InvalidMovement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            The key already belongs to a different movement, or the product is archived.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                usedKey:
+                  summary: The key belongs to a different movement
+                  value:
+                    error:
+                      message: Idempotency-Key was already used for a different movement
+                archivedProduct:
+                  summary: The product is archived
+                  value:
+                    error:
+                      message: Product is archived
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/issues:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Movements]
+      operationId: recordIssue
+      summary: Record an issue
+      description: |
+        For administrators, managers and workers.
+
+        Takes a quantity of the product out of stock for any reason, such as a sale, damage or the shop's own use. The stock level is never negative, so an issue larger than the stock level is refused. An issue of the whole stock level leaves 0.
+
+        The server sets the time of the movement and takes its author from the session. A movement is never changed or deleted. A mistake is corrected with an opposite movement.
+
+        Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
+
+        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is recorded.
+      security:
+        - session: [administrator, manager, worker]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMovement"
+      responses:
+        "200":
+          $ref: "#/components/responses/RepeatedMovement"
+        "201":
+          description: The movement is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Movement"
+        "400":
+          $ref: "#/components/responses/InvalidMovement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            The key already belongs to a different movement, the product is archived, or the stock level is less than the quantity. In the last case `error.fields.quantity` gives the available quantity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                usedKey:
+                  summary: The key belongs to a different movement
+                  value:
+                    error:
+                      message: Idempotency-Key was already used for a different movement
+                archivedProduct:
+                  summary: The product is archived
+                  value:
+                    error:
+                      message: Product is archived
+                insufficientStock:
+                  summary: The stock level is less than the quantity
+                  value:
+                    error:
+                      message: Not enough in stock
+                      fields:
+                        quantity: Only 3 available
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/movements:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    get:
+      tags: [Movements]
+      operationId: listMovements
+      summary: Get the history of a product
+      description: |
+        Open to every role. Returns one page of the receipts and issues of the product, the newest first, in the order of recording. The movements of an archived product stay available.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of movements. A page after the last one is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movements, page, limit, total]
+                properties:
+                  movements:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Movement"
+                  page:
+                    type: integer
+                    minimum: 1
+                  limit:
+                    type: integer
+                    minimum: 1
+                    maximum: 100
+                  total:
+                    description: The number of all movements of the product.
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
 components:
   securitySchemes:
     session:
@@ -878,6 +1334,28 @@ components:
       schema:
         type: integer
         minimum: 1
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: The id of the product. A value that is not a positive whole number responds 404, like an unknown one.
+      schema:
+        type: integer
+        minimum: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        A UUID of any version, in any letter case, that identifies one movement. Create it yourself, for example with `uuidgen` in a terminal or with `crypto.randomUUID()` in the browser console on an HTTPS or `localhost` page.
+
+        - Create a new key for each movement, even if it has the same quantity as the previous one. With the old key it would not be recorded.
+        - Send the same key again only when the response was lost and you do not know whether the movement was recorded. Repeat the request without changes. A new key could record the movement twice.
+
+        A repeat works even if the stock level is no longer sufficient or the product has since been archived. A key has no time limit. A refused request does not use up its key.
+      schema:
+        type: string
+        format: uuid
     Page:
       name: page
       in: query
@@ -885,12 +1363,11 @@ components:
       schema:
         type: integer
         minimum: 1
-        maximum: 9007199254740991
         default: 1
     Limit:
       name: limit
       in: query
-      description: The largest number of records on a page.
+      description: The largest number of entries on one page.
       schema:
         type: integer
         minimum: 1
@@ -931,6 +1408,29 @@ components:
               message: Invalid request
               fields:
                 password: Required
+    InvalidQuery:
+      description: A query parameter is invalid. `error.fields` names every refused parameter.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                limit: Must be a whole number from 1 to 100
+    InvalidMovement:
+      description: |
+        The body is not valid JSON, the `Idempotency-Key` is missing or is not a UUID, or a field is missing, invalid or does not fit the unit of measure. `error.fields` names the refused fields and the header, unless the body is not valid JSON. A body with a content type other than JSON is not read, so its fields count as missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                quantity: Must be a whole number
     Unauthorized:
       description: There is no session, or it has ended. Sign in again with `POST /auth/login`.
       content:
@@ -967,6 +1467,22 @@ components:
           example:
             error:
               message: Not found
+    ProductNotFound:
+      description: There is no product with this id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Product not found
+    RepeatedMovement:
+      description: |
+        A repeat of an earlier request with the same key, author, product, type, quantity and comment. The body is the movement already recorded, and nothing is recorded again.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Movement"
     PayloadTooLarge:
       description: The body is larger than 100 KB.
       content:
@@ -1095,3 +1611,99 @@ components:
         Unique. An international number: `+`, then 8 to 15 digits, the first of which is not 0. Spaces, hyphens and parentheses are removed.
       type: string
       examples: ["+380502223344"]
+    ProductName:
+      description: |
+        Spaces at the ends are removed and do not count towards the length. No two products have the same name, even if one of them is archived. Names that differ only in letter case, extra spaces or Unicode form count as the same.
+      type: string
+      minLength: 1
+      maxLength: 200
+      examples: [White sugar]
+    Unit:
+      description: |
+        The unit of measure in which the product is counted. A quantity in `piece` is a whole number. In the other units it has at most 3 decimal places.
+      type: string
+      enum: [piece, kilogram, litre, metre]
+    Product:
+      type: object
+      required: [id, sku, name, unit, archived, stock]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        sku:
+          description: The code of the product. The API assigns it, and it never changes.
+          type: string
+          examples: [P-000001]
+        name:
+          description: The name as it was entered, without spaces at the ends.
+          type: string
+          examples: [White sugar]
+        unit:
+          $ref: "#/components/schemas/Unit"
+        archived:
+          description: "`true` for a product that the shop no longer trades in."
+          type: boolean
+        stock:
+          description: |
+            The stock level: all receipts minus all issues, in the unit of measure of the product. It is never negative.
+          type: number
+          minimum: 0
+          examples: [12.5]
+      additionalProperties: false
+    NewMovement:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          description: |
+            The quantity in the unit of measure of the product. For the unit `piece` it must be a whole number. For `kilogram`, `litre` and `metre` it has at most 3 decimal places. The API never rounds it.
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+          examples: [5]
+        comment:
+          description: |
+            Optional text. Spaces at the ends are removed and do not count towards the length. An empty comment means the same as none. `null` is refused here, although it is what the response has for a movement without a comment.
+          type: string
+          maxLength: 500
+          examples: [Morning delivery]
+    Movement:
+      type: object
+      required: [id, type, quantity, comment, createdAt, employee]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          enum: [receipt, issue]
+        quantity:
+          description: The quantity in the unit of measure of the product. It is positive for an issue too.
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+          examples: [5]
+        comment:
+          description: The text of the comment, or `null` for a movement without one.
+          type: [string, "null"]
+          examples: [Morning delivery]
+        createdAt:
+          description: The time of recording in UTC.
+          type: string
+          format: date-time
+        employee:
+          description: The employee who recorded the movement.
+          type: object
+          required: [id, firstName, lastName]
+          properties:
+            id:
+              type: integer
+              minimum: 1
+            firstName:
+              type: string
+              examples: [Olena]
+            lastName:
+              type: string
+              examples: [Koval]
+          additionalProperties: false
+      additionalProperties: false
