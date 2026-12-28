@@ -1,0 +1,1706 @@
+openapi: 3.1.0
+info:
+  title: Inventory API
+  version: 0.1.0
+  description: |
+    Inventory management for a small shop.
+
+    Requests sent from this page are real: they change real data with the permissions of the signed-in employee.
+
+    Every operation needs a session unless its description says otherwise. If the session ended while this page was open, sign in again with `POST /auth/login`.
+
+    Fields of a request body that are not described here are ignored.
+
+    All errors have the same format, an `error` object with a `message`. When particular fields of the request were refused, `error.fields` names each of them with the reason. The only exception is the 503 response of `GET /health`.
+servers:
+  - url: /
+    description: The server that serves this description
+security:
+  - session: []
+tags:
+  - name: Health
+    description: The state of the server
+  - name: Session
+    description: Sign-in, sign-out, the current employee and their password
+  - name: Contacts
+    description: |
+      Contact confirmation, with which employees prove that an email address or a phone number belongs to them. It is needed only to get a reset code by email or in Telegram.
+  - name: Password reset
+    description: |
+      A new password for an employee who forgot theirs. It differs from a password change, which needs the current password.
+  - name: Employees
+    description: The record of employees, their roles and their access
+  - name: Products
+    description: The products of the shop with their stock levels
+  - name: Movements
+    description: Receipts, issues and the history of a product
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: checkHealth
+      summary: Check that the server works
+      description: Needs no session.
+      security: []
+      responses:
+        "200":
+          description: The server and the database work.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                additionalProperties: false
+        "503":
+          description: The database is unavailable. This body differs from the common error format.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: error
+                additionalProperties: false
+
+  /auth/login:
+    post:
+      tags: [Session]
+      operationId: signIn
+      summary: Sign in
+      description: |
+        Needs no session. Starts a session and returns its cookie, which the browser then sends by itself.
+
+        Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Only 401 responses count.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login:
+                  type: string
+                  minLength: 1
+                  description: |
+                    A username, an email address or a phone number. Letter case and spaces at the ends do not matter, and neither do spaces, hyphens and parentheses in a phone number.
+                  examples: [olena-koval]
+                password:
+                  type: string
+                  format: password
+                  minLength: 1
+      responses:
+        "200":
+          description: The employee is signed in.
+          headers:
+            Set-Cookie:
+              description: |
+                The `session` cookie. It is `HttpOnly`, `SameSite=Lax` and expires with the session. It is also `Secure`, unless the server is configured for local development over HTTP.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: |
+            The login is unknown, the password is wrong or the employee is deactivated. The response does not show which of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid login or password
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many failed sign-ins. The correct password is refused too.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many failed sign-in attempts, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/me:
+    get:
+      tags: [Session]
+      operationId: getCurrentEmployee
+      summary: Get the current employee
+      description: Open to every role.
+      responses:
+        "200":
+          description: The employee whose session sent the request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/logout:
+    post:
+      tags: [Session]
+      operationId: signOut
+      summary: Sign out
+      description: Open to every role. Ends only the session that sent the request.
+      responses:
+        "204":
+          description: The session ended. The response has no body.
+          headers:
+            Set-Cookie:
+              description: Deletes the `session` cookie.
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/password:
+    post:
+      tags: [Session]
+      operationId: changePassword
+      summary: Change your own password
+      description: |
+        Open to every role. Ends all other sessions of the employee and keeps the one that sent the request.
+
+        After 10 wrong current passwords of one employee in 15 minutes, every valid request responds 429. This limit is separate from the sign-in limits.
+
+        If the session ends while a valid request with the correct current password is in progress, the response is 401 and the password does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  minLength: 1
+                newPassword:
+                  $ref: "#/components/schemas/NewPassword"
+              description: The new password must differ from the current one.
+      responses:
+        "204":
+          description: The password is changed. The response has no body.
+        "400":
+          description: |
+            The body is not valid JSON, a field is invalid, the current password is wrong or the new one is the same. `error.fields` names the refused fields, unless the body is not valid JSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid request
+                  fields:
+                    currentPassword: Incorrect password
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many wrong current passwords. The correct password is refused too.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many failed password change attempts, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/contacts/{contact}/code:
+    post:
+      tags: [Contacts]
+      operationId: sendConfirmationCode
+      summary: Send a confirmation code to your own contact
+      description: |
+        Open to every role. Sends a code of 6 digits to the email address or, for the phone number, to Telegram, and waits until the service accepts the message. A new code replaces the earlier one.
+
+        Before the first code for a phone number, the employee opens the bot of the shop in Telegram and shares this number with its button.
+
+        An employee may ask for 1 code per minute and 5 codes in any 60 minutes for each contact. Requests that end with 502 count, and those that end with 404, 409 or 503 do not.
+
+        If the session ends while the request is in progress, the response is 401 and no code is sent.
+      parameters:
+        - $ref: "#/components/parameters/Contact"
+      responses:
+        "202":
+          description: The service accepted the message with the code. The response has no body.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/UnknownContact"
+        "409":
+          description: |
+            The contact is already confirmed, or the phone number was not shared with the bot yet. In the second case `message` contains the address of the bot.
+
+            A confirmed phone number can be confirmed again after another Telegram account shared it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: This contact is already confirmed
+        "429":
+          description: Too many requests for a code.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many code requests, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "502":
+          description: |
+            The email or Telegram service refused the message or is unreachable. If the message arrives nevertheless, its code works.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: The code could not be sent, try again later
+        "503":
+          description: The shop has not set up the service for this contact.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Confirmation of this contact is not available
+
+  /auth/contacts/{contact}/confirm:
+    post:
+      tags: [Contacts]
+      operationId: confirmContact
+      summary: Confirm your own contact with the code
+      description: |
+        Open to every role. The code works once, for 10 minutes, and only for the contact value to which it was sent. 5 wrong codes delete it.
+
+        If the session ends while the request is in progress, the response is 401 and the contact stays unconfirmed.
+      parameters:
+        - $ref: "#/components/parameters/Contact"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  description: The 6 digits from the message. A string, because the first digit can be 0.
+                  type: string
+                  pattern: ^\d{6}$
+      responses:
+        "200":
+          description: The contact is confirmed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          description: |
+            The body is not valid JSON, `code` is missing or is not a string, or the code is wrong, expired, used or replaced. `error.fields` names `code` only when it is missing or is not a string.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid or expired code
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/UnknownContact"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/password-reset/confirm:
+    post:
+      tags: [Password reset]
+      operationId: resetPassword
+      summary: Set a new password with a reset code
+      description: |
+        Needs a reset code instead of a session. Enter the code in the Authorize dialog of this page. It is accepted only in the header `Authorization: Bearer <code>`.
+
+        The reset ends all sessions of the employee, withdraws their other reset codes and does not sign them in. Sign in with the new password afterwards.
+
+        Refusals come in this order:
+
+        1. 429 after 100 responses with 401 to one IP address in 15 minutes. IPv6 addresses of one /56 network count as one address. This limit is separate from the sign-in limits, and a reset does not clear those.
+        2. 401 for an unusable reset code, whatever the body is.
+        3. 400, 413 or 415 for the body. They do not use up the code.
+      security:
+        - resetCode: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword]
+              properties:
+                newPassword:
+                  $ref: "#/components/schemas/NewPassword"
+      responses:
+        "204":
+          description: The new password is set. The response has no body.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: |
+            The reset code is missing, unknown, expired, used or withdrawn. The response does not show which of them. The code can also be withdrawn while the request is in progress.
+          headers:
+            WWW-Authenticate:
+              description: The scheme that the operation needs.
+              required: true
+              schema:
+                type: string
+                const: Bearer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid or expired code
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many unusable reset codes. A good code is refused too.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many failed password reset attempts, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees:
+    post:
+      tags: [Employees]
+      operationId: registerEmployee
+      summary: Register an employee
+      description: |
+        Only for administrators. The contacts of a new employee are unconfirmed.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400 and 409.
+      security:
+        - session: [administrator]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - firstName
+                - lastName
+                - username
+                - email
+                - phone
+                - role
+                - password
+              properties:
+                firstName:
+                  $ref: "#/components/schemas/PersonNameInput"
+                lastName:
+                  $ref: "#/components/schemas/PersonNameInput"
+                  examples: [Shevchenko]
+                username:
+                  $ref: "#/components/schemas/UsernameInput"
+                email:
+                  $ref: "#/components/schemas/EmailInput"
+                phone:
+                  $ref: "#/components/schemas/PhoneInput"
+                role:
+                  $ref: "#/components/schemas/Role"
+                password:
+                  $ref: "#/components/schemas/NewPassword"
+      responses:
+        "201":
+          description: The employee is registered and can sign in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: |
+            The username, the email address or the phone number is already taken, also by a deactivated employee. `error.fields` names every taken field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Employee already exists
+                  fields:
+                    username: Already taken
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      tags: [Employees]
+      operationId: listEmployees
+      summary: List employees
+      description: |
+        Only for administrators and managers. Returns one page of employees in the order of registration. Deactivated employees are included with `active: false`.
+      security:
+        - session: [administrator, manager]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of employees. A page after the last one is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employees, page, limit, total]
+                properties:
+                  employees:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Employee"
+                  page:
+                    $ref: "#/components/schemas/PageNumber"
+                  limit:
+                    $ref: "#/components/schemas/PageLimit"
+                  total:
+                    description: The number of all employees, not only of those on this page.
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees/{id}:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
+    patch:
+      tags: [Employees]
+      operationId: correctEmployee
+      summary: Correct an employee
+      description: |
+        Only for administrators. Changes only the fields that were sent, and a value equal to the current one changes nothing. When one field is refused, nothing changes.
+
+        - A new username or contact is needed for the next sign-in, and the sessions of the employee continue.
+        - A changed contact becomes unconfirmed. Its unused confirmation code and the reset code sent to it stop working.
+        - A new role takes effect at once, also in the current sessions. An administrator who loses the role also loses the reset codes that they issued to others. Administrators cannot change their own role.
+
+        The data of a deactivated employee can be corrected too, and this does not return their access.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400, 404 and 409.
+      security:
+        - session: [administrator]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: At least one of the fields is required.
+              type: object
+              minProperties: 1
+              properties:
+                firstName:
+                  $ref: "#/components/schemas/PersonNameInput"
+                lastName:
+                  $ref: "#/components/schemas/PersonNameInput"
+                username:
+                  $ref: "#/components/schemas/UsernameInput"
+                email:
+                  $ref: "#/components/schemas/EmailInput"
+                phone:
+                  $ref: "#/components/schemas/PhoneInput"
+                role:
+                  $ref: "#/components/schemas/Role"
+            example:
+              lastName: Shevchenko
+      responses:
+        "200":
+          description: The employee with the new data.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          description: |
+            The username, the email address or the phone number belongs to another employee, or administrators try to change their own role. `error.fields` names every refused field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Employee cannot be changed
+                  fields:
+                    role: You cannot change your own role
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees/{id}/contacts:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
+    patch:
+      tags: [Employees]
+      operationId: correctContacts
+      summary: Correct the contacts of an employee
+      description: |
+        Only for administrators. Changes the email address, the phone number or both, with the same effects as `PATCH /employees/{id}`: a changed contact becomes unconfirmed, its codes stop working, and the sessions of the employee continue. A value equal to the current one changes nothing. When one contact is refused, neither changes.
+
+        The contacts of a deactivated employee can be corrected too.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400, 404 and 409.
+      security:
+        - session: [administrator]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: At least one of the fields is required.
+              type: object
+              minProperties: 1
+              properties:
+                email:
+                  $ref: "#/components/schemas/EmailInput"
+                phone:
+                  $ref: "#/components/schemas/PhoneInput"
+            example:
+              email: maria@example.com
+      responses:
+        "200":
+          description: The employee with the new contacts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          description: |
+            A contact belongs to another employee. `error.fields` names every taken contact.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Contact already taken
+                  fields:
+                    email: Already taken
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees/{id}/deactivate:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
+    post:
+      tags: [Employees]
+      operationId: deactivateEmployee
+      summary: Deactivate an employee
+      description: |
+        Only for administrators. Ends all sessions of the employee at once and prevents new ones. Their confirmation codes and reset codes stop working, and so do the reset codes that they issued to others. The employee stays in the list. Deactivation of a deactivated employee changes nothing.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written.
+      security:
+        - session: [administrator]
+      responses:
+        "200":
+          description: The deactivated employee.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          description: Administrators cannot deactivate themselves.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: You cannot deactivate yourself
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees/{id}/activate:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
+    post:
+      tags: [Employees]
+      operationId: activateEmployee
+      summary: Activate an employee
+      description: |
+        Only for administrators. Allows a deactivated employee to sign in again, but does not restore their earlier sessions and codes. Activation of an active employee changes nothing.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written.
+      security:
+        - session: [administrator]
+      responses:
+        "200":
+          description: The active employee.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /employees/{id}/password-reset:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
+    post:
+      tags: [Password reset]
+      operationId: issueResetCode
+      summary: Issue a reset code to an employee
+      description: |
+        Only for administrators. **Before you issue a code, check who is asking, for example in person or in a call to a number that you already know.** Whoever has the code can take over the access of the employee, and the API cannot prove that the check was made. Give the code only to the employee.
+
+        The code is shown only once, in this response. The employee uses it in `POST /auth/password-reset/confirm`. A new code replaces the earlier one from an administrator, also from another administrator.
+
+        The employee may have any role and needs no confirmed contact.
+
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and no code is issued.
+      security:
+        - session: [administrator]
+      responses:
+        "201":
+          description: The reset code is issued.
+          headers:
+            Cache-Control:
+              description: Forbids clients and proxies to keep the code.
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expiresAt]
+                properties:
+                  code:
+                    description: The reset code. It cannot be read again later.
+                    type: string
+                    pattern: ^([0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}$
+                    examples: [7K3M-Q9XR-2FHT-W8PD]
+                  expiresAt:
+                    description: The end of the 15 minutes, in UTC.
+                    type: string
+                    format: date-time
+                additionalProperties: false
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          description: |
+            The employee is deactivated, or administrators try to issue a code to themselves.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: You cannot issue a reset code to yourself
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products:
+    post:
+      tags: [Products]
+      operationId: addProduct
+      summary: Add a product
+      description: |
+        Only for administrators and managers.
+
+        The API assigns the SKU and ignores `sku` in the request. The stock level of a new product is 0.
+
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is added.
+      security:
+        - session: [administrator, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, unit]
+              properties:
+                name:
+                  $ref: "#/components/schemas/ProductName"
+                unit:
+                  $ref: "#/components/schemas/Unit"
+      responses:
+        "201":
+          description: The product is added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Another product, possibly an archived one, already has this name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product already exists
+                  fields:
+                    name: Already taken
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: List and search products
+      description: |
+        Open to every role.
+
+        Returns one page of products in the order in which they were added. The search, the archive filter and the pages work together.
+      parameters:
+        - name: search
+          in: query
+          description: |
+            Finds products whose name or SKU contains this text. Letter case, extra spaces and Unicode form do not matter. The text is one phrase, so its words must stand together in the same order, and `%` and `_` are ordinary characters.
+
+            An empty text does not filter. Spaces at the ends do not count towards the length.
+          schema:
+            type: string
+            maxLength: 200
+        - name: archived
+          in: query
+          description: "`false` returns only products that are not archived, and `true` only archived ones."
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of products. A page after the last one is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products, page, limit, total]
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+                  page:
+                    $ref: "#/components/schemas/PageNumber"
+                  limit:
+                    $ref: "#/components/schemas/PageLimit"
+                  total:
+                    description: The number of all products that match the search and the archive filter.
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    get:
+      tags: [Products]
+      operationId: getProduct
+      summary: Get a product
+      description: Open to every role. Returns an archived product too.
+      responses:
+        "200":
+          description: The product with its stock level.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      tags: [Products]
+      operationId: correctProduct
+      summary: Correct a product
+      description: |
+        Only for administrators and managers.
+
+        Send the name, the unit of measure or both. At least one of them is required, and only what was sent changes. The SKU stays the same.
+
+        The name can be corrected at any time. The unit of measure is fixed after the first movement of the product, even if the stock level is 0, but the current unit is always accepted. An archived product follows the same rules.
+
+        When one part of the request is refused, nothing changes. If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes either.
+      security:
+        - session: [administrator, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: At least one of the fields is required.
+              type: object
+              minProperties: 1
+              properties:
+                name:
+                  $ref: "#/components/schemas/ProductName"
+                unit:
+                  $ref: "#/components/schemas/Unit"
+      responses:
+        "200":
+          description: The corrected product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            Another product, possibly an archived one, already has this name, or the unit of measure differs from the current one after the first movement. `error.fields` names every refused field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product cannot be changed
+                  fields:
+                    name: Already taken
+                    unit: Cannot be changed after the first movement
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Products]
+      operationId: archiveProduct
+      summary: Archive a product
+      description: |
+        Only for administrators and managers.
+
+        Withdraws a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived. It keeps its SKU, name and movements, can still be opened and corrected, but accepts no new movements.
+
+        Archiving an archived product changes nothing and responds 200.
+
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes.
+      security:
+        - session: [administrator, manager]
+      responses:
+        "200":
+          description: The archived product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: The stock level of the product is not 0.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Product is still in stock
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Products]
+      operationId: restoreProduct
+      summary: Restore an archived product
+      description: |
+        Only for administrators and managers.
+
+        Returns an archived product to trade, with the same SKU and movements.
+
+        Restoring a product that is not archived changes nothing and responds 200.
+
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes.
+      security:
+        - session: [administrator, manager]
+      responses:
+        "200":
+          description: The restored product.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/receipts:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Movements]
+      operationId: recordReceipt
+      summary: Record a receipt
+      description: |
+        Only for administrators, managers and workers.
+
+        Brings a quantity of the product into stock.
+
+        The server sets the time of the movement and takes its author from the session. A movement is never changed or deleted. A mistake is corrected with an opposite movement.
+
+        Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
+
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is recorded.
+      security:
+        - session: [administrator, manager, worker]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMovement"
+      responses:
+        "200":
+          $ref: "#/components/responses/RepeatedMovement"
+        "201":
+          $ref: "#/components/responses/RecordedMovement"
+        "400":
+          $ref: "#/components/responses/InvalidMovement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            The key already belongs to a different movement, or the product is archived.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                usedKey:
+                  summary: The key belongs to a different movement
+                  value:
+                    error:
+                      message: Idempotency-Key was already used for a different movement
+                archivedProduct:
+                  summary: The product is archived
+                  value:
+                    error:
+                      message: Product is archived
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/issues:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    post:
+      tags: [Movements]
+      operationId: recordIssue
+      summary: Record an issue
+      description: |
+        Only for administrators, managers and workers.
+
+        Takes a quantity of the product out of stock for any reason, such as a sale, damage or the shop's own use. The stock level is never negative, so an issue larger than the stock level is refused. An issue of the whole stock level leaves 0.
+
+        The server sets the time of the movement and takes its author from the session. A movement is never changed or deleted. A mistake is corrected with an opposite movement.
+
+        Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
+
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is recorded.
+      security:
+        - session: [administrator, manager, worker]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMovement"
+      responses:
+        "200":
+          $ref: "#/components/responses/RepeatedMovement"
+        "201":
+          $ref: "#/components/responses/RecordedMovement"
+        "400":
+          $ref: "#/components/responses/InvalidMovement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          description: |
+            The key already belongs to a different movement, the product is archived, or the stock level is less than the quantity. In the last case `error.fields.quantity` gives the available quantity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                usedKey:
+                  summary: The key belongs to a different movement
+                  value:
+                    error:
+                      message: Idempotency-Key was already used for a different movement
+                archivedProduct:
+                  summary: The product is archived
+                  value:
+                    error:
+                      message: Product is archived
+                insufficientStock:
+                  summary: The stock level is less than the quantity
+                  value:
+                    error:
+                      message: Not enough in stock
+                      fields:
+                        quantity: Only 3 available
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /products/{id}/movements:
+    parameters:
+      - $ref: "#/components/parameters/ProductId"
+    get:
+      tags: [Movements]
+      operationId: listMovements
+      summary: Get the history of a product
+      description: |
+        Open to every role. Returns one page of the receipts and issues of the product, the newest first, in the order of recording. The movements of an archived product stay available.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of movements. A page after the last one is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movements, page, limit, total]
+                properties:
+                  movements:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Movement"
+                  page:
+                    $ref: "#/components/schemas/PageNumber"
+                  limit:
+                    $ref: "#/components/schemas/PageLimit"
+                  total:
+                    description: The number of all movements of the product.
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: |
+        **Enter nothing here.** The browser sends the session cookie by itself after a successful `POST /auth/login`, and it does not let this page set the cookie.
+
+        A session starts with `POST /auth/login` and lasts seven days. Its use does not extend it. Sign-out, deactivation of the employee, a password reset, or a password change made in another session ends it earlier.
+    resetCode:
+      type: http
+      scheme: bearer
+      description: |
+        A reset code, for example `7K3M-Q9XR-2FHT-W8PD`. Enter only the code: this page adds the word `Bearer`.
+
+        The code sets a new password for one employee, only with `POST /auth/password-reset/confirm`. It works once and for 15 minutes. Letter case and hyphens do not matter. It starts no session and opens no other operation.
+
+        An employee gets a code in one of three ways:
+
+        - From an administrator, who issues it with `POST /employees/{id}/password-reset`.
+        - By email, after an email with the subject `RESET` from their confirmed address to the service mailbox of the shop.
+        - In Telegram, after they send `/reset` in a private chat with the bot of the shop and, within 10 minutes, share their own number with its button. They do both from the account with which they confirmed this number.
+
+        Only the first way is an operation of this API, and no operation without a session starts a password reset. The other two ways work when the shop has set up the service.
+
+        A code stops working earlier after a password reset, a password change or the deactivation of the employee. A code from an administrator also stops working when that administrator is deactivated or loses the role.
+
+  parameters:
+    Contact:
+      name: contact
+      in: path
+      required: true
+      description: Which contact of the current employee.
+      schema:
+        type: string
+        enum: [email, phone]
+    EmployeeId:
+      name: id
+      in: path
+      required: true
+      description: The id of the employee. A value that is not a positive whole number responds 404, like an unknown one.
+      schema:
+        type: integer
+        minimum: 1
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: The id of the product. A value that is not a positive whole number responds 404, like an unknown one.
+      schema:
+        type: integer
+        minimum: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        A UUID of any version, in any letter case, that identifies one movement. Create it yourself, for example with `uuidgen` in a terminal or with `crypto.randomUUID()` in the browser console on an HTTPS or `localhost` page.
+
+        - Create a new key for each movement, even if it has the same quantity as the previous one. With the old key it would not be recorded.
+        - Send the same key again only when the response was lost and you do not know whether the movement was recorded. Repeat the request without changes. A new key could record the movement twice.
+
+        A repeat works even if the stock level is no longer sufficient or the product has since been archived. A key has no time limit. A refused request does not use up its key.
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: The number of the page.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      description: The largest number of entries on one page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  headers:
+    RetryAfter:
+      description: The number of seconds to wait before the next attempt.
+      required: true
+      schema:
+        type: integer
+        examples: [900]
+    RateLimit:
+      description: |
+        For each limit, its name, the number of attempts left (`r`) and the number of seconds until the limit resets (`t`).
+      required: true
+      schema:
+        type: string
+        examples: ['"10-in-15min"; r=0; t=900']
+    RateLimitPolicy:
+      description: |
+        For each limit, its name, the number of allowed attempts (`q`), the length of its period in seconds (`w`) and a key that identifies whom it counts (`pk`).
+      required: true
+      schema:
+        type: string
+
+  responses:
+    InvalidRequest:
+      description: |
+        The body is not valid JSON, or a field is missing or invalid. `error.fields` names the refused fields, unless the body is not valid JSON. A body with a content type other than JSON is not read, so its fields count as missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                password: Required
+    InvalidQuery:
+      description: A query parameter is invalid. `error.fields` names every refused parameter.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                limit: Must be a whole number from 1 to 100
+    InvalidMovement:
+      description: |
+        The body is not valid JSON, the `Idempotency-Key` is missing or is not a UUID, or a field is missing, invalid or does not fit the unit of measure. `error.fields` names the refused fields and the header, unless the body is not valid JSON. A body with a content type other than JSON is not read, so its fields count as missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                quantity: Must be a whole number
+    Unauthorized:
+      description: There is no session, or it has ended. Sign in again with `POST /auth/login`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Unauthorized
+    Forbidden:
+      description: The role of the employee does not allow this operation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Your role does not allow this action
+    EmployeeNotFound:
+      description: There is no employee with this id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Employee not found
+    UnknownContact:
+      description: The contact in the address is neither `email` nor `phone`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Not found
+    ProductNotFound:
+      description: There is no product with this id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Product not found
+    RecordedMovement:
+      description: The movement is recorded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Movement"
+    RepeatedMovement:
+      description: |
+        A repeat of an earlier request with the same key, author, product, type, quantity and comment. The body is the movement already recorded, and nothing is recorded again.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Movement"
+    PayloadTooLarge:
+      description: The body is larger than 100 KB.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Payload Too Large
+    UnsupportedMediaType:
+      description: The charset or the content encoding of the body is not supported.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Unsupported Media Type
+    InternalServerError:
+      description: An unexpected error. The reason is only in the log of the server.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Internal server error
+
+  schemas:
+    Error:
+      description: The common format of errors.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message]
+          properties:
+            message:
+              type: string
+            fields:
+              description: The refused fields of the request, each with the reason.
+              type: object
+              additionalProperties:
+                type: string
+          additionalProperties: false
+      additionalProperties: false
+    PageNumber:
+      description: The number of this page.
+      type: integer
+      minimum: 1
+    PageLimit:
+      description: The largest number of entries on one page.
+      type: integer
+      minimum: 1
+      maximum: 100
+    Role:
+      type: string
+      enum: [administrator, manager, worker]
+    Employee:
+      type: object
+      required:
+        - id
+        - firstName
+        - lastName
+        - username
+        - email
+        - phone
+        - role
+        - emailConfirmed
+        - phoneConfirmed
+        - active
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        firstName:
+          type: string
+          examples: [Olena]
+        lastName:
+          type: string
+          examples: [Koval]
+        username:
+          type: string
+          examples: [olena-koval]
+        email:
+          type: string
+          examples: [olena@example.com]
+        phone:
+          description: An international number without separators.
+          type: string
+          examples: ["+380671234567"]
+        role:
+          $ref: "#/components/schemas/Role"
+        emailConfirmed:
+          description: Whether the employee has confirmed the email address.
+          type: boolean
+        phoneConfirmed:
+          description: Whether the employee has confirmed the phone number.
+          type: boolean
+        active:
+          description: "`false` for a deactivated employee, who cannot sign in."
+          type: boolean
+      additionalProperties: false
+    NewPassword:
+      type: string
+      format: password
+      minLength: 12
+      maxLength: 128
+    PersonNameInput:
+      description: Spaces at the ends are removed and do not count.
+      type: string
+      minLength: 1
+      maxLength: 100
+      examples: [Maria]
+    UsernameInput:
+      description: |
+        Unique. 3 to 32 characters: a Latin letter first, then Latin letters, digits, dots, underscores and hyphens. It is kept in lower case. Spaces at the ends are removed and do not count.
+      type: string
+      minLength: 3
+      maxLength: 32
+      examples: [maria]
+    EmailInput:
+      description: Unique. It is kept in lower case, and spaces at the ends are removed.
+      type: string
+      format: email
+      examples: [maria@example.com]
+    PhoneInput:
+      description: |
+        Unique. An international number: `+`, then 8 to 15 digits, the first of which is not 0. Spaces, hyphens and parentheses are removed.
+      type: string
+      examples: ["+380502223344"]
+    ProductName:
+      description: |
+        Spaces at the ends are removed and do not count towards the length. No two products have the same name, even if one of them is archived. Names that differ only in letter case, extra spaces or Unicode form count as the same.
+      type: string
+      minLength: 1
+      maxLength: 200
+      examples: [White sugar]
+    Unit:
+      description: |
+        The unit of measure in which the product is counted. A quantity in `piece` is a whole number. In the other units it has at most 3 decimal places.
+      type: string
+      enum: [piece, kilogram, litre, metre]
+    Product:
+      type: object
+      required: [id, sku, name, unit, archived, stock]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        sku:
+          description: The code of the product. The API assigns it, and it never changes.
+          type: string
+          examples: [P-000001]
+        name:
+          description: The name as it was entered, without spaces at the ends.
+          type: string
+          examples: [White sugar]
+        unit:
+          $ref: "#/components/schemas/Unit"
+        archived:
+          description: "`true` for a product that the shop no longer trades in."
+          type: boolean
+        stock:
+          description: |
+            The stock level: all receipts minus all issues, in the unit of measure of the product. It is never negative.
+          type: number
+          minimum: 0
+          examples: [12.5]
+      additionalProperties: false
+    NewMovement:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          description: |
+            The quantity in the unit of measure of the product. For the unit `piece` it must be a whole number. For `kilogram`, `litre` and `metre` it has at most 3 decimal places. The API never rounds it.
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+          examples: [5]
+        comment:
+          description: |
+            Optional text. Spaces at the ends are removed and do not count towards the length. An empty comment means the same as none. `null` is refused here, although it is what the response has for a movement without a comment.
+          type: string
+          maxLength: 500
+          examples: [Morning delivery]
+    Movement:
+      type: object
+      required: [id, type, quantity, comment, createdAt, employee]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          enum: [receipt, issue]
+        quantity:
+          description: The quantity in the unit of measure of the product. It is positive for an issue too.
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+          examples: [5]
+        comment:
+          description: The text of the comment, or `null` for a movement without one.
+          type: [string, "null"]
+          examples: [Morning delivery]
+        createdAt:
+          description: The time of recording in UTC.
+          type: string
+          format: date-time
+        employee:
+          description: The employee who recorded the movement.
+          type: object
+          required: [id, firstName, lastName]
+          properties:
+            id:
+              type: integer
+              minimum: 1
+            firstName:
+              type: string
+              examples: [Olena]
+            lastName:
+              type: string
+              examples: [Koval]
+          additionalProperties: false
+      additionalProperties: false

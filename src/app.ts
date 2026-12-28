@@ -9,6 +9,7 @@ import {
 import { createContactsRouter } from "./features/auth/contacts.router.js";
 import { createPasswordResetRouter } from "./features/auth/password-reset.router.js";
 import { requireSession } from "./features/auth/session-check.js";
+import { createDocumentationRouter } from "./features/documentation/documentation.router.js";
 import { createEmployeesRouter } from "./features/employees/employees.router.js";
 import { createHealthRouter } from "./features/health/health.router.js";
 import { createStockRouter } from "./features/stock/stock.router.js";
@@ -85,6 +86,7 @@ export function createApp({
 	app.use(createPasswordRouter({ db, logger }));
 	app.use(createEmployeesRouter({ db, logger }));
 	app.use(createStockRouter(db));
+	app.use(createDocumentationRouter());
 	app.use(notFoundHandler);
 	app.use(createErrorHandler(logger));
 

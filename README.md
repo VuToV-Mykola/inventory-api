@@ -26,6 +26,31 @@ curl -i http://localhost:3000/health
 
 `GET /health` responds `200 {"status":"ok"}` when the server and the database work, and `503 {"status":"error"}` when the database is unavailable.
 
+## API documentation
+
+Swagger UI at `/docs` describes the operations of the API and sends requests to them. The same description is available as JSON at `/openapi.json`. Both need a session of any role and respond 401 without one.
+
+The API has no sign-in page, so the first sign-in uses the browser console:
+
+1. Start the server with `npm run dev`. If the browser does not keep the session cookie over plain HTTP, set `COOKIE_SECURE=false`, see [Configuration](#configuration).
+2. Open `http://localhost:3000/health` in the browser.
+3. Open the console of the developer tools on this page and run the command with your own login and password:
+
+   ```js
+   await fetch("/auth/login", {
+     method: "POST",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ login: "<login>", password: "<password>" }),
+   }).then((response) => response.status);
+   ```
+
+   `200` means that you are signed in.
+4. Open `http://localhost:3000/docs`.
+
+**Requests from Swagger UI are real and change real data.** They use your session and the permissions of your role. When the session ends, sign in again with `POST /auth/login` on the page.
+
+The description is the file `docs/openapi.yaml`. The compiled server reads it too, so keep the `docs` folder next to `dist`. The server does not start when the file is missing or is not valid YAML.
+
 ## First administrator
 
 Employees do not register themselves, so the first administrator is created on the server, after the migrations are applied:
@@ -314,9 +339,13 @@ src/
   server.ts     starts and stops the server
   features/     one folder per domain
   shared/       code used by all domains: config, database, email, Telegram, HTTP errors and request rules
+docs/
+  openapi.yaml  description of the API, served at /docs and /openapi.json
 drizzle/        generated migrations
 ```
 
 Each domain keeps its routes, tables and tests in its own folder. Re-export its tables from `src/shared/db/schema.ts` so that `drizzle-kit` can see them.
+
+When you add an operation, describe it in `docs/openapi.yaml`. A test fails when the document and the application do not have the same operations.
 
 Tests use SQLite files in `data/test/`. The folder is cleared before each run, so you can inspect a database after a failure.
