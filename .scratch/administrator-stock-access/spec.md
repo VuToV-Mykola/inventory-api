@@ -1,6 +1,6 @@
 # Administrator stock access
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 
