@@ -123,6 +123,74 @@ describe("loadConfig", () => {
 		});
 	});
 
+	describe("IMAP", () => {
+		const smtp = {
+			SMTP_HOST: "smtp.example.com",
+			SMTP_PORT: "587",
+			SMTP_FROM: "shop@example.com",
+		};
+		const imap = {
+			IMAP_HOST: "imap.example.com",
+			IMAP_PORT: "993",
+			IMAP_USER: "shop@example.com",
+			IMAP_PASSWORD: "imap secret",
+		};
+
+		test("is off when only SMTP is set", () => {
+			expect(loadConfig(smtp).imap).toBeUndefined();
+			expect(loadConfig(smtp).smtp).toBeDefined();
+		});
+
+		test("reads the mailbox", () => {
+			expect(loadConfig({ ...smtp, ...imap }).imap).toEqual({
+				host: "imap.example.com",
+				port: 993,
+				user: "shop@example.com",
+				password: "imap secret",
+			});
+		});
+
+		test.each(Object.keys({ ...smtp, ...imap }))(
+			"stops the startup and names the missing %s",
+			(name) => {
+				const env = { ...smtp, ...imap, [name]: undefined };
+
+				expect(() => loadConfig(env)).toThrow(name);
+			},
+		);
+
+		test("needs the SMTP settings and names every missing variable", () => {
+			expect(() => loadConfig(imap)).toThrow(
+				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s,
+			);
+			expect(() => loadConfig({ ...smtp, IMAP_HOST: "x" })).toThrow(
+				/IMAP_PORT.*IMAP_USER.*IMAP_PASSWORD/s,
+			);
+		});
+
+		test.each([
+			["IMAP_HOST", ""],
+			["IMAP_PORT", ""],
+			["IMAP_PORT", "70000"],
+			["IMAP_USER", ""],
+			["IMAP_PASSWORD", ""],
+		])("rejects %s=%j and names the variable", (name, value) => {
+			const env = { ...smtp, ...imap, [name]: value };
+
+			expect(() => loadConfig(env)).toThrow(name);
+		});
+
+		test("does not show the password in the error", () => {
+			const env = { ...smtp, ...imap, IMAP_PORT: "abc" };
+
+			expect(() => loadConfig(env)).toThrow(
+				expect.objectContaining({
+					message: expect.not.stringContaining("imap secret"),
+				}),
+			);
+		});
+	});
+
 	describe("Telegram", () => {
 		const bot = {
 			TELEGRAM_BOT_TOKEN: "123456:telegram-secret",

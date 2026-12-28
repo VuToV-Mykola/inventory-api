@@ -56,6 +56,20 @@ export const confirmationCodes = sqliteTable(
 	(table) => [primaryKey({ columns: [table.employeeId, table.contact] })],
 );
 
+// Останній оброблений лист кожної поштової скриньки: той самий лист не має створити
+// два коди, навіть після перезапуску
+export const mailboxPositions = sqliteTable(
+	"mailbox_positions",
+	{
+		host: text().notNull(),
+		user: text().notNull(),
+		// З новим значенням сервер нумерує листи заново
+		uidValidity: integer("uid_validity").notNull(),
+		lastUid: integer("last_uid").notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.host, table.user] })],
+);
+
 // Як працівник отримав код: на підтверджений контакт або від адміністратора
 export const resetCodeWays = [...contactTypes, "administrator"] as const;
 

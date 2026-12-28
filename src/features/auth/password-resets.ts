@@ -51,6 +51,26 @@ export function issueResetCode(
 	return { code, expiresAt: values.expiresAt };
 }
 
+// Чи має працівник код цього способу, строк якого не минув
+export function hasResetCode(
+	db: Pick<Database, "select">,
+	employeeId: number,
+	way: ResetCodeSource["way"],
+) {
+	const found = db
+		.select({ way: resetCodes.way })
+		.from(resetCodes)
+		.where(
+			and(
+				eq(resetCodes.employeeId, employeeId),
+				eq(resetCodes.way, way),
+				gt(resetCodes.expiresAt, new Date()),
+			),
+		)
+		.get();
+	return found !== undefined;
+}
+
 // Повертає лише код, яким зараз можна скористатися
 export function findResetCode(db: Pick<Database, "select">, code: string) {
 	const normalized = normalizeCode(code);
@@ -133,6 +153,13 @@ export function withdrawResetCodes(
 				way && eq(resetCodes.way, way),
 			),
 		)
+		.run();
+}
+
+// Відкликає саме цей код: працівник міг уже отримати новіший того самого способу
+export function withdrawResetCode(db: Pick<Database, "delete">, code: string) {
+	db.delete(resetCodes)
+		.where(eq(resetCodes.codeHash, hashToken(normalizeCode(code))))
 		.run();
 }
 

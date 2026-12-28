@@ -1,6 +1,6 @@
 # Service setup
 
-The API sends confirmation codes by email and through a Telegram bot. The bot also sends reset codes for forgotten passwords. This guide sets up both from the beginning. The API also starts without them, and employees can do their daily work, but then they cannot confirm their contacts. A password reset with a code from an administrator needs neither service.
+The API sends confirmation codes by email and through a Telegram bot. Both also deliver reset codes for forgotten passwords. To give them by email, the API also reads a mailbox. This guide sets up everything from the beginning. The API also starts without them, and employees can do their daily work, but then they cannot confirm their contacts. A password reset with a code from an administrator needs neither service.
 
 Keep real credentials only in the local `.env` file or in the secret storage of the server. Do not commit them, and do not send them in messages.
 
@@ -79,6 +79,76 @@ After a 502, find `Confirmation code was not sent` in the log. Its `reason` fiel
 | `ECONNREFUSED`, `timeout`                       | Check `SMTP_PORT`, and whether the network or the hosting blocks outgoing SMTP. |
 
 Sources: [2-Step Verification](https://support.google.com/accounts/answer/185839), [app passwords](https://support.google.com/accounts/answer/185833), [Gmail server settings](https://support.google.com/mail/answer/7104828), [sending limits](https://support.google.com/mail/answer/22839), [SMTP errors](https://knowledge.workspace.google.com/admin/support/troubleshooting/gmail-smtp-errors-and-codes).
+
+## Mailbox for password reset
+
+An employee who forgot their password sends an email with the subject `RESET` to the service mailbox, and the API answers with a reset code. The API reads this mailbox over IMAP and sends the code with the SMTP settings above, so set up [Email](#email) first. Without the mailbox, confirmation codes still work. The Gmail values were checked against the Google documentation on 28 December 2026.
+
+| Value                    | Variable        | Gmail                                  |
+| ------------------------ | --------------- | -------------------------------------- |
+| Server name              | `IMAP_HOST`     | `imap.gmail.com`                       |
+| Port                     | `IMAP_PORT`     | `993`                                  |
+| User name                | `IMAP_USER`     | the address of the account             |
+| Password for the mailbox | `IMAP_PASSWORD` | an app password, also the one for SMTP |
+
+All four variables are required together, and they need `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM`. Otherwise the server does not start and names the missing variables. The mailbox may be the one that sends the codes or another one.
+
+The connection is encrypted from the first byte, and the certificate must be valid for `IMAP_HOST`. STARTTLS, usually on port 143, is not supported.
+
+The API opens only the inbox, read-only. It reads the headers of new emails, not their text, and does not mark, move or delete anything, so people can use the same mailbox for other work.
+
+### Configure the mailbox
+
+1. Set the four variables in `.env`. Type the app password without spaces:
+
+   ```sh
+   IMAP_HOST=imap.gmail.com
+   IMAP_PORT=993
+   IMAP_USER=shop@example.com
+   IMAP_PASSWORD=your-app-password
+   ```
+
+2. After an update of the API, apply the migrations with `npm run db:migrate`.
+3. Restart the server. The warning `IMAP is not configured` must be gone from the log.
+4. Wait a minute. The log must not have `Mailbox was not checked`.
+5. Tell the employees the address of the mailbox.
+
+The first check only remembers the end of the mailbox, so earlier emails give no codes. The same happens when the mail server numbers its emails again.
+
+### Find out why a reset code did not arrive by email
+
+An employee receives no answer when a code is refused. Check these points first:
+
+- The subject is exactly `RESET`, and the email was sent from the address in the employee's record.
+- The request is in the inbox of the service mailbox. The API does not read the spam folder.
+- The code is not in the spam folder of the employee.
+- No earlier code is still valid. A code lives for 15 minutes: the employee uses it, or waits until it expires and asks again.
+
+If this does not help, an administrator can issue a code. The log never contains the address, the code or the answer of the email service. Find the message and its `reason`. `employeeId` is there when it is known:
+
+| Message and `reason`                                                       | What it means                                                                                         |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `Mailbox was not checked`, `login failed`                                  | Check `IMAP_USER` and create a new app password.                                                      |
+| `Mailbox was not checked`, `mailbox not available`                         | `errorCode` has the cause, see below. The API tries again within a minute.                            |
+| `Mailbox was not checked`, `unexpected failure`                            | Check the database file, the migrations and the free space on the disk.                               |
+| `Reset code refused`, `unknown sender`                                     | No employee has this address. Compare it with the record.                                             |
+| `Reset code refused`, `unconfirmed address`                                | The employee signs in with a code from an administrator and confirms the address.                     |
+| `Reset code refused`, `deactivated employee`                               | An administrator returns the access first.                                                            |
+| `Reset code refused`, `valid code`                                         | The employee already has a code that works.                                                           |
+| `Reset code refused`, `minute limit` or `hour limit`                       | Too many requests: 1 per minute and 5 per hour.                                                       |
+| `Reset code refused`, `old email`                                          | The email waited longer than 15 minutes, for example while the server was stopped.                    |
+| `Reset code refused`, `automatic email`, `own address` or `unclear sender` | The email is not from one person, or it is from an address of the shop.                               |
+| `Reset code was not sent`, `not accepted`                                  | The email server refused the code or was not available. Check the SMTP settings, see [Email](#email). |
+| `Reset code was not sent`, `unknown result`                                | The connection was lost while sending. The code may still arrive.                                     |
+
+| `errorCode`                       | What to do                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| `ENOTFOUND`                       | Check the spelling of `IMAP_HOST`.                                                   |
+| `ECONNREFUSED`, `CONNECT_TIMEOUT` | Check `IMAP_PORT`, and whether the network or the hosting blocks outgoing IMAP.      |
+| a code with `CERT`                | The certificate is not valid for `IMAP_HOST`. Use the server name from the provider. |
+| a code with `ERR_SSL`             | The port does not start with TLS. Use the port for IMAP over TLS, usually 993.       |
+
+Sources: [Gmail IMAP and SMTP](https://developers.google.com/workspace/gmail/imap/imap-smtp), [IMAP in Gmail](https://support.google.com/mail/answer/7126229).
 
 ## Telegram
 
@@ -203,6 +273,17 @@ Password reset, for the registered employee:
 2. As the administrator, request a code with `POST /employees/:id/password-reset`: 201.
 3. Send the code in the header `Authorization: Bearer <code>` and a new password as `newPassword` to `POST /auth/password-reset/confirm`: 204. Repeat the request: 401.
 4. Request `GET /auth/me` with the old cookie: 401. Sign in with the new password: 200.
+
+Password reset by email, for the same employee with a confirmed email address:
+
+1. Sign in as the employee and keep the cookie.
+2. Send an email with the subject `RESET` from the address in the record to the service mailbox. Within about a minute a real email with a reset code arrives.
+3. Look at the request in the service mailbox: it is still in the inbox and unread.
+4. Send the request again at once: no second code arrives, and the log has `Reset code refused` with `valid code`.
+5. Send the code and a new password to `POST /auth/password-reset/confirm`: 204. Repeat the request: 401.
+6. Request `GET /auth/me` with the old cookie: 401. Sign in with the new password: 200.
+7. Send an email with the subject `RESET` from an address that no employee has: no answer arrives.
+8. Restart the server and wait a minute: no code arrives for the earlier emails.
 
 Password reset in Telegram, for the same employee with a confirmed phone number:
 

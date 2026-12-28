@@ -72,7 +72,7 @@ In the code, a route whose write depends on a role takes its roles from `require
 
 ### Password reset
 
-An employee who forgot their password sets a new one with a reset code. No public endpoint starts a reset. An administrator issues the code, or an employee with a confirmed phone number asks the bot for it, see [Code in Telegram](#code-in-telegram). An employee who asks an administrator needs no confirmed contact and chooses the new password themselves, so the administrator does not know it.
+An employee who forgot their password sets a new one with a reset code. No public endpoint starts a reset. An administrator issues the code, an employee with a confirmed email address asks for it with an email, see [Code by email](#code-by-email), or an employee with a confirmed phone number asks the bot for it, see [Code in Telegram](#code-in-telegram). An employee who asks an administrator needs no confirmed contact and chooses the new password themselves, so the administrator does not know it.
 
 **Before issuing a code, the administrator must check who is asking, for example in person or in a call to a number that they already know. Whoever has the code can take over the employee's access, and the API cannot prove that the check was made.** Give the code only to the employee.
 
@@ -111,6 +111,21 @@ An administrator who has nobody to ask for a code resets their own password on t
 The command needs an interactive terminal. It asks for a username, email address or phone number, shows whose record it found, and continues only after the answer `yes`. Then it asks for the new password twice, under the same rules as at registration. The password is not displayed and cannot be passed as an argument.
 
 The command works only for an active administrator. It ends all of their sessions and withdraws all of their reset codes, and the rest of the record stays the same. The server can keep running. The sign-in limit is not cleared, so after too many failed sign-ins wait 15 minutes or restart the server.
+
+#### Code by email
+
+An employee with a confirmed email address gets a code without an administrator:
+
+1. They send an email with the subject `RESET` from this address to the service mailbox. Letter case and spaces around the word do not matter, and the text is not read.
+2. The API checks the inbox every 30 seconds and sends a code of the same format to the address in the employee's record. It also works once and for 15 minutes.
+
+The code goes only to an active employee, whatever their role. The sender address is easy to forge, so it only helps to find the employee, and `Reply-To` is never used. Nobody else receives an answer. Automatic emails, mailing lists, delivery failures and emails from the shop's own addresses are ignored, and so are emails that arrived more than 15 minutes ago or before the first start with this mailbox.
+
+While an email code is valid, another email neither replaces nor extends it, so a forged request cannot stop a reset. Codes from an administrator or the bot stay as they are. A changed email address withdraws the email code. An employee may ask 1 time per minute and 5 times in any 60 minutes, separately from the other limits. An attempt that the email server refused counts, but an email that is ignored because of a valid code does not. The counters are kept in memory, so a restart clears them.
+
+The API opens the mailbox read-only: emails stay unread and in place. The database keeps the position in the mailbox, so one email never creates two codes. If the email server certainly did not accept the message, the code is withdrawn, and the employee can ask again. If the result is unknown, the code stays valid. The API never sends a code again by itself.
+
+The log records an issued code with the id of the employee, and for a refusal or a failure only its category.
 
 #### Code in Telegram
 
@@ -235,7 +250,7 @@ A key has no time limit. A refused request does not use up its key.
 
 ## Configuration
 
-All variables are optional, but the SMTP and Telegram variables only together, see below. To change them, copy `.env.example` to `.env`.
+All variables are optional, but the SMTP, IMAP and Telegram variables only together, see below. To change them, copy `.env.example` to `.env`.
 
 | Variable                | Default               | Meaning                                                        |
 | ----------------------- | --------------------- | -------------------------------------------------------------- |
@@ -249,6 +264,10 @@ All variables are optional, but the SMTP and Telegram variables only together, s
 | `SMTP_FROM`             | none                  | Sender address                                                 |
 | `SMTP_USER`             | none                  | User name for the email server                                 |
 | `SMTP_PASSWORD`         | none                  | Password for the email server                                  |
+| `IMAP_HOST`             | none                  | Server of the service mailbox                                  |
+| `IMAP_PORT`             | none                  | Port with TLS from the first byte, usually `993`               |
+| `IMAP_USER`             | none                  | User name for the mailbox                                      |
+| `IMAP_PASSWORD`         | none                  | Password for the mailbox                                       |
 | `TELEGRAM_BOT_TOKEN`    | none                  | Token of the Telegram bot                                      |
 | `TELEGRAM_BOT_USERNAME` | none                  | Username of the Telegram bot, without `@`                      |
 
@@ -259,7 +278,7 @@ With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, a
 - If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
 - If the value is too high, a client can forge its address and avoid the limits.
 
-Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
+Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER` and `IMAP_PASSWORD` are required together and need the SMTP variables, because SMTP sends the code. Without them the server starts with a warning, and employees cannot ask for a reset code by email, but confirmation codes still work. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 

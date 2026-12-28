@@ -28,9 +28,15 @@ export function createCodeRequestCounter() {
 		window: createSlidingWindow(options),
 	}));
 
-	return (key: string) =>
+	const count = (key: string) =>
 		windows.find(({ window, limit }) => window.count(key).totalHits > limit)
 			?.reason;
+	return Object.assign(count, {
+		// Скасовує щойно прийняту спробу, після якої код не вдалося зберегти
+		undo: (key: string) => {
+			for (const { window } of windows) window.undo(key);
+		},
+	});
 }
 
 function limitRequests(

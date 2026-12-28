@@ -74,3 +74,9 @@ export function emailCode(email: ReceivedEmail | undefined) {
 	if (!code) throw new Error("The email has no code");
 	return code;
 }
+
+export function emailResetCode(email: ReceivedEmail | undefined) {
+	const code = email?.text.match(/reset code is (\S+)\. /)?.[1];
+	if (!code) throw new Error("The email has no reset code");
+	return code;
+}
