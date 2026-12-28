@@ -9,6 +9,8 @@ info:
 
     Every operation needs a session unless its description says otherwise. If the session ended while this page was open, sign in again with `POST /auth/login`.
 
+    Fields of a request body that are not described here are ignored.
+
     All errors have the same format, an `error` object with a `message`. When particular fields of the request were refused, `error.fields` names each of them with the reason. The only exception is the 503 response of `GET /health`.
 servers:
   - url: /
@@ -192,7 +194,7 @@ paths:
 
         After 10 wrong current passwords of one employee in 15 minutes, every valid request responds 429. This limit is separate from the sign-in limits.
 
-        If the session ends while the request is in progress, the response is 401 and the password does not change.
+        If the session ends while a valid request with the correct current password is in progress, the response is 401 and the password does not change.
       requestBody:
         required: true
         content:
@@ -449,9 +451,9 @@ paths:
       operationId: registerEmployee
       summary: Register an employee
       description: |
-        Only for an administrator. The contacts of a new employee are unconfirmed.
+        Only for administrators. The contacts of a new employee are unconfirmed.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400 and 409.
+        If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400 and 409.
       security:
         - session: [administrator]
       requestBody:
@@ -470,9 +472,10 @@ paths:
                 - password
               properties:
                 firstName:
-                  $ref: "#/components/schemas/FirstNameInput"
+                  $ref: "#/components/schemas/PersonNameInput"
                 lastName:
-                  $ref: "#/components/schemas/LastNameInput"
+                  $ref: "#/components/schemas/PersonNameInput"
+                  examples: [Shevchenko]
                 username:
                   $ref: "#/components/schemas/UsernameInput"
                 email:
@@ -519,7 +522,7 @@ paths:
       operationId: listEmployees
       summary: List employees
       description: |
-        Only for an administrator or a manager. Returns one page of employees in the order of registration. Deactivated employees are included with `active: false`.
+        Only for administrators and managers. Returns one page of employees in the order of registration. Deactivated employees are included with `active: false`.
       security:
         - session: [administrator, manager]
       parameters:
@@ -539,12 +542,9 @@ paths:
                     items:
                       $ref: "#/components/schemas/Employee"
                   page:
-                    type: integer
-                    minimum: 1
+                    $ref: "#/components/schemas/PageNumber"
                   limit:
-                    type: integer
-                    minimum: 1
-                    maximum: 100
+                    $ref: "#/components/schemas/PageLimit"
                   total:
                     description: The number of all employees, not only of those on this page.
                     type: integer
@@ -560,12 +560,14 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 
   /employees/{id}:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
     patch:
       tags: [Employees]
       operationId: correctEmployee
       summary: Correct an employee
       description: |
-        Only for an administrator. Changes only the fields that were sent, and a value equal to the current one changes nothing. When one field is refused, nothing changes.
+        Only for administrators. Changes only the fields that were sent, and a value equal to the current one changes nothing. When one field is refused, nothing changes.
 
         - A new username or contact is needed for the next sign-in, and the sessions of the employee continue.
         - A changed contact becomes unconfirmed. Its unused confirmation code and the reset code sent to it stop working.
@@ -576,8 +578,6 @@ paths:
         If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400, 404 and 409.
       security:
         - session: [administrator]
-      parameters:
-        - $ref: "#/components/parameters/EmployeeId"
       requestBody:
         required: true
         content:
@@ -588,9 +588,9 @@ paths:
               minProperties: 1
               properties:
                 firstName:
-                  $ref: "#/components/schemas/FirstNameInput"
+                  $ref: "#/components/schemas/PersonNameInput"
                 lastName:
-                  $ref: "#/components/schemas/LastNameInput"
+                  $ref: "#/components/schemas/PersonNameInput"
                 username:
                   $ref: "#/components/schemas/UsernameInput"
                 email:
@@ -636,26 +636,26 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 
   /employees/{id}/contacts:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
     patch:
       tags: [Employees]
       operationId: correctContacts
       summary: Correct the contacts of an employee
       description: |
-        Only for an administrator. Changes the email address, the phone number or both, with the same effects as `PATCH /employees/{id}`: a changed contact becomes unconfirmed, its codes stop working, and the sessions of the employee continue. A value equal to the current one changes nothing. When one contact is refused, neither changes.
+        Only for administrators. Changes the email address, the phone number or both, with the same effects as `PATCH /employees/{id}`: a changed contact becomes unconfirmed, its codes stop working, and the sessions of the employee continue. A value equal to the current one changes nothing. When one contact is refused, neither changes.
 
         The contacts of a deactivated employee can be corrected too.
 
         If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written. These responses come before 400, 404 and 409.
       security:
         - session: [administrator]
-      parameters:
-        - $ref: "#/components/parameters/EmployeeId"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              description: At least one of the fields is required. Other fields are ignored.
+              description: At least one of the fields is required.
               type: object
               minProperties: 1
               properties:
@@ -700,18 +700,18 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 
   /employees/{id}/deactivate:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
     post:
       tags: [Employees]
       operationId: deactivateEmployee
       summary: Deactivate an employee
       description: |
-        Only for an administrator. Ends all sessions of the employee at once and prevents new ones. Their confirmation codes and reset codes stop working, and so do the reset codes that they issued to others. The employee stays in the list. Deactivation of a deactivated employee changes nothing.
+        Only for administrators. Ends all sessions of the employee at once and prevents new ones. Their confirmation codes and reset codes stop working, and so do the reset codes that they issued to others. The employee stays in the list. Deactivation of a deactivated employee changes nothing.
 
         If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written.
       security:
         - session: [administrator]
-      parameters:
-        - $ref: "#/components/parameters/EmployeeId"
       responses:
         "200":
           description: The deactivated employee.
@@ -738,18 +738,18 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 
   /employees/{id}/activate:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
     post:
       tags: [Employees]
       operationId: activateEmployee
       summary: Activate an employee
       description: |
-        Only for an administrator. Allows a deactivated employee to sign in again, but does not restore their earlier sessions and codes. Activation of an active employee changes nothing.
+        Only for administrators. Allows a deactivated employee to sign in again, but does not restore their earlier sessions and codes. Activation of an active employee changes nothing.
 
         If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and nothing is written.
       security:
         - session: [administrator]
-      parameters:
-        - $ref: "#/components/parameters/EmployeeId"
       responses:
         "200":
           description: The active employee.
@@ -767,12 +767,14 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 
   /employees/{id}/password-reset:
+    parameters:
+      - $ref: "#/components/parameters/EmployeeId"
     post:
       tags: [Password reset]
       operationId: issueResetCode
       summary: Issue a reset code to an employee
       description: |
-        Only for an administrator. **Before you issue a code, check who is asking, for example in person or in a call to a number that you already know.** Whoever has the code can take over the access of the employee, and the API cannot prove that the check was made. Give the code only to the employee.
+        Only for administrators. **Before you issue a code, check who is asking, for example in person or in a call to a number that you already know.** Whoever has the code can take over the access of the employee, and the API cannot prove that the check was made. Give the code only to the employee.
 
         The code is shown only once, in this response. The employee uses it in `POST /auth/password-reset/confirm`. A new code replaces the earlier one from an administrator, also from another administrator.
 
@@ -781,8 +783,6 @@ paths:
         If the session ends or the role of the administrator changes while the request is in progress, the response is 401 or 403 and no code is issued.
       security:
         - session: [administrator]
-      parameters:
-        - $ref: "#/components/parameters/EmployeeId"
       responses:
         "201":
           description: The reset code is issued.
@@ -834,11 +834,11 @@ paths:
       operationId: addProduct
       summary: Add a product
       description: |
-        For administrators and managers.
+        Only for administrators and managers.
 
         The API assigns the SKU and ignores `sku` in the request. The stock level of a new product is 0.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is added.
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is added.
       security:
         - session: [administrator, manager]
       requestBody:
@@ -923,12 +923,9 @@ paths:
                     items:
                       $ref: "#/components/schemas/Product"
                   page:
-                    type: integer
-                    minimum: 1
+                    $ref: "#/components/schemas/PageNumber"
                   limit:
-                    type: integer
-                    minimum: 1
-                    maximum: 100
+                    $ref: "#/components/schemas/PageLimit"
                   total:
                     description: The number of all products that match the search and the archive filter.
                     type: integer
@@ -967,13 +964,13 @@ paths:
       operationId: correctProduct
       summary: Correct a product
       description: |
-        For administrators and managers.
+        Only for administrators and managers.
 
         Send the name, the unit of measure or both. At least one of them is required, and only what was sent changes. The SKU stays the same.
 
         The name can be corrected at any time. The unit of measure is fixed after the first movement of the product, even if the stock level is 0, but the current unit is always accepted. An archived product follows the same rules.
 
-        When one part of the request is refused, nothing changes. If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes either.
+        When one part of the request is refused, nothing changes. If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes either.
       security:
         - session: [administrator, manager]
       requestBody:
@@ -983,6 +980,7 @@ paths:
             schema:
               description: At least one of the fields is required.
               type: object
+              minProperties: 1
               properties:
                 name:
                   $ref: "#/components/schemas/ProductName"
@@ -1031,13 +1029,13 @@ paths:
       operationId: archiveProduct
       summary: Archive a product
       description: |
-        For administrators and managers.
+        Only for administrators and managers.
 
         Withdraws a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived. It keeps its SKU, name and movements, can still be opened and corrected, but accepts no new movements.
 
         Archiving an archived product changes nothing and responds 200.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes.
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes.
       security:
         - session: [administrator, manager]
       responses:
@@ -1073,13 +1071,13 @@ paths:
       operationId: restoreProduct
       summary: Restore an archived product
       description: |
-        For administrators and managers.
+        Only for administrators and managers.
 
         Returns an archived product to trade, with the same SKU and movements.
 
         Restoring a product that is not archived changes nothing and responds 200.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing changes.
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing changes.
       security:
         - session: [administrator, manager]
       responses:
@@ -1106,7 +1104,7 @@ paths:
       operationId: recordReceipt
       summary: Record a receipt
       description: |
-        For administrators, managers and workers.
+        Only for administrators, managers and workers.
 
         Brings a quantity of the product into stock.
 
@@ -1114,7 +1112,7 @@ paths:
 
         Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is recorded.
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is recorded.
       security:
         - session: [administrator, manager, worker]
       parameters:
@@ -1129,11 +1127,7 @@ paths:
         "200":
           $ref: "#/components/responses/RepeatedMovement"
         "201":
-          description: The movement is recorded.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Movement"
+          $ref: "#/components/responses/RecordedMovement"
         "400":
           $ref: "#/components/responses/InvalidMovement"
         "401":
@@ -1175,7 +1169,7 @@ paths:
       operationId: recordIssue
       summary: Record an issue
       description: |
-        For administrators, managers and workers.
+        Only for administrators, managers and workers.
 
         Takes a quantity of the product out of stock for any reason, such as a sale, damage or the shop's own use. The stock level is never negative, so an issue larger than the stock level is refused. An issue of the whole stock level leaves 0.
 
@@ -1183,7 +1177,7 @@ paths:
 
         Each movement needs its own `Idempotency-Key`. With a new key the response is 201 and the movement is recorded. When the same employee sends the same request with the same key again, the response is 200 with the movement already recorded, and nothing is recorded twice. When the key already belongs to a different movement, the response is 409.
 
-        If the session ends or the role changes while the request is in progress, the response is 401 or 403 and nothing is recorded.
+        If the session ends, or the role changes to one that may not use this operation, while the request is in progress, the response is 401 or 403 and nothing is recorded.
       security:
         - session: [administrator, manager, worker]
       parameters:
@@ -1198,11 +1192,7 @@ paths:
         "200":
           $ref: "#/components/responses/RepeatedMovement"
         "201":
-          description: The movement is recorded.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Movement"
+          $ref: "#/components/responses/RecordedMovement"
         "400":
           $ref: "#/components/responses/InvalidMovement"
         "401":
@@ -1269,12 +1259,9 @@ paths:
                     items:
                       $ref: "#/components/schemas/Movement"
                   page:
-                    type: integer
-                    minimum: 1
+                    $ref: "#/components/schemas/PageNumber"
                   limit:
-                    type: integer
-                    minimum: 1
-                    maximum: 100
+                    $ref: "#/components/schemas/PageLimit"
                   total:
                     description: The number of all movements of the product.
                     type: integer
@@ -1311,9 +1298,9 @@ components:
 
         - From an administrator, who issues it with `POST /employees/{id}/password-reset`.
         - By email, after an email with the subject `RESET` from their confirmed address to the service mailbox of the shop.
-        - In Telegram, after the command `/reset` in a private chat with the bot of the shop, from the account with which they confirmed their phone number.
+        - In Telegram, after they send `/reset` in a private chat with the bot of the shop and, within 10 minutes, share their own number with its button. They do both from the account with which they confirmed this number.
 
-        Only the first way is an operation of this API. The other two work when the shop has set up the service.
+        Only the first way is an operation of this API, and no operation without a session starts a password reset. The other two ways work when the shop has set up the service.
 
         A code stops working earlier after a password reset, a password change or the deactivation of the employee. A code from an administrator also stops working when that administrator is deactivated or loses the role.
 
@@ -1330,7 +1317,7 @@ components:
       name: id
       in: path
       required: true
-      description: The `id` of the employee. A value of another form responds 404, like an unknown one.
+      description: The id of the employee. A value that is not a positive whole number responds 404, like an unknown one.
       schema:
         type: integer
         minimum: 1
@@ -1476,6 +1463,12 @@ components:
           example:
             error:
               message: Product not found
+    RecordedMovement:
+      description: The movement is recorded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Movement"
     RepeatedMovement:
       description: |
         A repeat of an earlier request with the same key, author, product, type, quantity and comment. The body is the movement already recorded, and nothing is recorded again.
@@ -1530,6 +1523,15 @@ components:
                 type: string
           additionalProperties: false
       additionalProperties: false
+    PageNumber:
+      description: The number of this page.
+      type: integer
+      minimum: 1
+    PageLimit:
+      description: The largest number of entries on one page.
+      type: integer
+      minimum: 1
+      maximum: 100
     Role:
       type: string
       enum: [administrator, manager, worker]
@@ -1583,23 +1585,18 @@ components:
       format: password
       minLength: 12
       maxLength: 128
-    FirstNameInput:
+    PersonNameInput:
       description: Spaces at the ends are removed and do not count.
       type: string
       minLength: 1
       maxLength: 100
       examples: [Maria]
-    LastNameInput:
-      description: Spaces at the ends are removed and do not count.
-      type: string
-      minLength: 1
-      maxLength: 100
-      examples: [Shevchenko]
     UsernameInput:
       description: |
-        Unique. 3 to 32 characters: a Latin letter first, then Latin letters, digits, dots, underscores and hyphens. It is kept in lower case, and spaces at the ends are removed.
+        Unique. 3 to 32 characters: a Latin letter first, then Latin letters, digits, dots, underscores and hyphens. It is kept in lower case. Spaces at the ends are removed and do not count.
       type: string
       minLength: 3
+      maxLength: 32
       examples: [maria]
     EmailInput:
       description: Unique. It is kept in lower case, and spaces at the ends are removed.

@@ -22,7 +22,7 @@ interface ApiDocument {
 	components: Record<string, Record<string, object>>;
 }
 
-export const apiDocument: ApiDocument = parse(
+const apiDocument: ApiDocument = parse(
 	readFileSync("docs/openapi.yaml", "utf8"),
 );
 
