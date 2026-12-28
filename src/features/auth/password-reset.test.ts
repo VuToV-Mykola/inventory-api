@@ -1,597 +1,630 @@
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import argon2 from "argon2";
 import { pino } from "pino";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
-import type { DatabaseConnection } from "../../shared/db/database.js";
-import { startContactServices } from "../../shared/testing/contact-services.js";
-import {
-	resetToken,
-	startMailServer,
-} from "../../shared/testing/mail-server.js";
+import { startStockApp } from "../../shared/testing/stock-app.js";
 import {
 	administrator,
-	createTestDatabase,
 	password,
 	sessionCookie,
 	silentLogger,
 } from "../../shared/testing/test-app.js";
 
-const passwordResetUrl = "https://inventory.example.com/reset?lang=en";
 const newPassword = "a brand new passphrase";
+const confirmPath = "/auth/password-reset/confirm";
+// Правильний формат, але такого коду ніхто не видавав
+const unknownCode = "0000-0000-0000-0000";
+const petroId = 2;
 
-let connection: DatabaseConnection;
-let services: Awaited<ReturnType<typeof startContactServices>>;
+let shop: Awaited<ReturnType<typeof startStockApp>>;
 let app: ReturnType<typeof createApp>;
-let cookie: string;
+let administratorCookie: string;
+let petroCookie: string;
 
 beforeEach(async () => {
-	connection = await createTestDatabase("password-reset");
-	services = await startContactServices(connection.db);
-	app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		passwordResetUrl,
-		...services.senders,
-	});
-	cookie = sessionCookie(await signIn("olena-koval"));
-	await services.confirmEmail(app, cookie);
-	services.emails.length = 0;
+	shop = await startStockApp("password-reset");
+	app = shop.app;
+	administratorCookie = shop.administratorCookie;
+	petroCookie = await shop.register("petro", "worker");
 });
 
-afterEach(async () => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-	await services.close();
-	connection.close();
-});
+afterEach(() => shop.close());
 
 function signIn(login: string, secret = password) {
 	return request(app).post("/auth/login").send({ login, password: secret });
 }
 
-function requestReset(body: object = { email: "olena@example.com" }) {
-	return request(app).post("/auth/password-reset/request").send(body);
-}
-
-function confirmReset(token: string, secret = newPassword) {
+function requestCode(
+	id: number | string = petroId,
+	cookie = administratorCookie,
+) {
 	return request(app)
-		.post("/auth/password-reset/confirm")
-		.send({ token, newPassword: secret });
+		.post(`/employees/${id}/password-reset`)
+		.set("Cookie", cookie);
 }
 
-// Відповідь не чекає на лист, тому на нього чекає тест
-async function nextEmail(number = 1) {
-	await vi.waitFor(() => expect(services.emails).toHaveLength(number), 5000);
-	return services.emails[number - 1];
+async function issueCode(id = petroId, cookie = administratorCookie) {
+	const response = await requestCode(id, cookie);
+	expect(response.status).toBe(201);
+	return response.body.code as string;
 }
 
-test("an employee sets a new password with the link from the email", async () => {
-	const other = sessionCookie(await signIn("olena-koval"));
+function confirmReset(code: string, secret: unknown = newPassword) {
+	return request(app)
+		.post(confirmPath)
+		.set("Authorization", `Bearer ${code}`)
+		.send({ newPassword: secret });
+}
 
-	const requested = await requestReset({ email: " OLENA@example.com " });
+async function expectRefusal(response: ReturnType<typeof confirmReset>) {
+	const { status, body, headers } = await response;
+	expect(status).toBe(401);
+	expect(body).toEqual({ error: { message: "Invalid or expired code" } });
+	expect(headers["www-authenticate"]).toBe("Bearer");
+}
 
-	expect(requested.status).toBe(202);
-	expect(requested.text).toBe("");
-	const email = await nextEmail();
-	expect(email?.from).toBe("shop@example.com");
-	expect(email?.to).toEqual(["olena@example.com"]);
-	expect(email?.raw).toContain("Subject: Reset your password");
-	const token = resetToken(email);
-	expect(email?.text).toContain(
-		`https://inventory.example.com/reset?lang=en&token=${token}`,
-	);
-	expect(token).toMatch(/^[\w-]{43}$/);
-
-	const confirmed = await confirmReset(token);
-
-	expect(confirmed.status).toBe(204);
-	expect(confirmed.get("Set-Cookie")).toBeUndefined();
-	for (const session of [cookie, other]) {
-		const me = await request(app).get("/auth/me").set("Cookie", session);
-		expect(me.status).toBe(401);
-	}
-	expect((await signIn("olena-koval")).status).toBe(401);
-	expect((await signIn("olena-koval", newPassword)).status).toBe(200);
-});
-
-const invalidLink = { error: { message: "Invalid or expired link" } };
+async function sessionStatus(cookie: string) {
+	const response = await request(app).get("/auth/me").set("Cookie", cookie);
+	return response.status;
+}
 
 // Підміняємо лише Date: таймери потрібні справжньому HTTP-з'єднанню
 function setTime(time: string) {
 	vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
 }
 
-async function receiveToken(email = administrator.email) {
-	const number = services.emails.length + 1;
-	expect((await requestReset({ email })).status).toBe(202);
-	return resetToken(await nextEmail(number));
-}
-
-async function expectRefusal(token: string) {
-	const response = await confirmReset(token);
-	expect(response.status).toBe(400);
-	expect(response.body).toEqual(invalidLink);
-}
-
-async function registerPetro() {
+async function changeAccess(id: number, action: "deactivate" | "activate") {
 	const response = await request(app)
-		.post("/employees")
-		.set("Cookie", cookie)
-		.send({
-			firstName: "Petro",
-			lastName: "Bondar",
-			username: "petro",
-			email: "petro@example.com",
-			phone: "+380501112233",
-			role: "worker",
-			password,
+		.post(`/employees/${id}/${action}`)
+		.set("Cookie", administratorCookie);
+	expect(response.status).toBe(200);
+}
+
+async function correct(id: number, change: object) {
+	const response = await request(app)
+		.patch(`/employees/${id}`)
+		.set("Cookie", administratorCookie)
+		.send(change);
+	expect(response.status).toBe(200);
+}
+
+// Зміна відбувається, коли код уже перевірено, а новий пароль ще хешується
+function changeWhileHashing(change: () => unknown) {
+	const hash = argon2.hash;
+	vi.spyOn(argon2, "hash").mockImplementationOnce(async (...args) => {
+		await change();
+		return hash(...args);
+	});
+}
+
+test("an employee without confirmed contacts sets a new password with a code from an administrator", async () => {
+	setTime("2026-03-01T10:00:00Z");
+	administratorCookie = await shop.signIn("olena-koval");
+	petroCookie = await shop.signIn("petro");
+	const me = await request(app).get("/auth/me").set("Cookie", petroCookie);
+	expect(me.body).toMatchObject({
+		emailConfirmed: false,
+		phoneConfirmed: false,
+	});
+	const sugar = { name: "Цукор", unit: "piece" };
+	await shop.post("/products", administratorCookie, sugar);
+	await shop.post("/products/1/receipts", petroCookie, { quantity: 1 });
+
+	const issued = await requestCode();
+	expect(issued.status).toBe(201);
+	expect(issued.get("Cache-Control")).toBe("no-store");
+	expect(issued.body).toEqual({
+		code: expect.stringMatching(
+			/^([0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}$/,
+		),
+		expiresAt: "2026-03-01T10:15:00.000Z",
+	});
+	const { code } = issued.body;
+
+	const confirmed = await confirmReset(code);
+	expect(confirmed.status).toBe(204);
+	expect(confirmed.get("Set-Cookie")).toBeUndefined();
+
+	expect(await sessionStatus(petroCookie)).toBe(401);
+	expect((await signIn("petro")).status).toBe(401);
+	const signedIn = await signIn("petro", newPassword);
+	expect(signedIn.status).toBe(200);
+	expect(await sessionStatus(sessionCookie(signedIn))).toBe(200);
+	await expectRefusal(confirmReset(code));
+	// Інших працівників скидання не торкається
+	expect(await sessionStatus(administratorCookie)).toBe(200);
+	expect((await signIn(administrator.username)).status).toBe(200);
+});
+
+describe("issuing a code", () => {
+	test.each(["manager", "worker"])("is refused for a %s", async (role) => {
+		const cookie = await shop.register("maria", role);
+
+		const response = await requestCode(petroId, cookie);
+
+		expect(response.status).toBe(403);
+		expect(response.body).toEqual({
+			error: { message: "Your role does not allow this action" },
 		});
-	expect(response.status).toBe(201);
-}
+	});
 
-async function confirmPetroEmail() {
-	await services.confirmEmail(app, sessionCookie(await signIn("petro")));
-	services.emails.length = 0;
-}
+	test("needs a session", async () => {
+		expect((await requestCode(petroId, "")).status).toBe(401);
+	});
 
-async function changeAccess(action: "deactivate" | "activate") {
-	const response = await request(app)
-		.post(`/employees/2/${action}`)
-		.set("Cookie", cookie);
-	expect(response.status).toBe(200);
-}
+	test.each(["99", "abc", "0", "1.5"])(
+		"responds 404 for the id %s",
+		async (id) => {
+			const response = await requestCode(id);
 
-async function changeContacts(contacts: object) {
-	const response = await request(app)
-		.patch(`/employees/${administrator.id}/contacts`)
-		.set("Cookie", cookie)
-		.send(contacts);
-	expect(response.status).toBe(200);
-}
-
-function captureLog() {
-	let text = "";
-	return {
-		logger: pino({ level: "trace" }, { write: (line) => (text += line) }),
-		text: () => text,
-	};
-}
-
-describe("a reset request", () => {
-	test.each<[string, string, () => Promise<void>]>([
-		["an unknown", "nobody@example.com", async () => {}],
-		["an unconfirmed", "petro@example.com", registerPetro],
-		[
-			"a deactivated employee's",
-			"petro@example.com",
-			async () => {
-				await registerPetro();
-				await confirmPetroEmail();
-				await changeAccess("deactivate");
-			},
-		],
-	])(
-		"sends nothing to %s email and does not show it",
-		async (_name, email, prepare) => {
-			await prepare();
-
-			const response = await requestReset({ email });
-
-			expect(response.status).toBe(202);
-			expect(response.text).toBe("");
-			// Цей лист надсилається пізніше, тож зайвий прийшов би раніше за нього
-			await receiveToken();
-			expect(services.emails.map(({ to }) => to)).toEqual([
-				[administrator.email],
-			]);
+			expect(response.status).toBe(404);
+			expect(response.body).toEqual({
+				error: { message: "Employee not found" },
+			});
 		},
 	);
 
-	test("does not wait for the email to be sent", async () => {
-		let accept = () => {};
-		const accepted = new Promise<void>((resolve) => {
-			accept = resolve;
-		});
-		const slow = await startMailServer(() => accepted);
-		app = createApp({
-			db: connection.db,
-			logger: silentLogger,
-			passwordResetUrl,
-			sendEmail: slow.sendEmail,
-		});
+	test("responds 409 for the administrator's own record", async () => {
+		const response = await requestCode(administrator.id);
 
-		const response = await requestReset();
-
-		expect(response.status).toBe(202);
-		expect(slow.emails).toHaveLength(0);
-		accept();
-		await vi.waitFor(() => expect(slow.emails).toHaveLength(1), 5000);
-		await slow.close();
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: { message: "You cannot issue a reset code to yourself" },
+		});
 	});
 
-	test.each([
-		[{}, "Required"],
-		[{ email: 1 }, "Required"],
-		[{ email: "olena" }, "Must be a valid email address"],
-	])("names the invalid email in %j", async (body, message) => {
-		const response = await requestReset(body);
+	test("responds 409 for a deactivated employee", async () => {
+		await changeAccess(petroId, "deactivate");
 
-		expect(response.status).toBe(400);
+		const response = await requestCode();
+
+		expect(response.status).toBe(409);
 		expect(response.body).toEqual({
-			error: { message: "Invalid request", fields: { email: message } },
+			error: { message: "Employee is deactivated" },
 		});
+	});
+
+	test.each(["administrator", "manager"])("works for a %s", async (role) => {
+		await shop.register("maria", role);
+
+		expect((await confirmReset(await issueCode(3))).status).toBe(204);
+		expect((await signIn("maria", newPassword)).status).toBe(200);
+	});
+
+	test("replaces the earlier code, also from another administrator", async () => {
+		const mariaCookie = await shop.register("maria", "administrator");
+		const first = await issueCode();
+		const second = await issueCode();
+		const third = await issueCode(petroId, mariaCookie);
+
+		await expectRefusal(confirmReset(first));
+		await expectRefusal(confirmReset(second));
+		expect((await confirmReset(third)).status).toBe(204);
 	});
 });
 
-describe("a reset link", () => {
-	test("works once", async () => {
-		const token = await receiveToken();
-		expect((await confirmReset(token)).status).toBe(204);
+describe("a code", () => {
+	test.each<[string, (code: string) => string]>([
+		["in lower case", (code) => code.toLowerCase()],
+		["without hyphens", (code) => code.replaceAll("-", "")],
+	])("works %s", async (_name, write) => {
+		const code = await issueCode();
 
-		await expectRefusal(token);
-		expect((await signIn("olena-koval", newPassword)).status).toBe(200);
+		expect((await confirmReset(write(code))).status).toBe(204);
+	});
+
+	test("expires after 15 minutes", async () => {
+		setTime("2026-03-01T10:00:00Z");
+		administratorCookie = await shop.signIn("olena-koval");
+		const code = await issueCode();
+
+		setTime("2026-03-01T10:15:00Z");
+		await expectRefusal(confirmReset(code));
+		setTime("2026-03-01T10:14:59Z");
+		expect((await confirmReset(code)).status).toBe(204);
 	});
 
 	test("works once for parallel requests", async () => {
-		const token = await receiveToken();
+		const code = await issueCode();
 
 		const responses = await Promise.all([
-			confirmReset(token),
-			confirmReset(token),
+			confirmReset(code),
+			confirmReset(code, "another new passphrase"),
 		]);
 
-		expect(responses.map(({ status }) => status).sort()).toEqual([204, 400]);
+		expect(responses.map(({ status }) => status).sort()).toEqual([204, 401]);
 	});
 
-	test("expires after one hour", async () => {
-		setTime("2026-03-01T10:00:00Z");
-		const token = await receiveToken();
-
-		setTime("2026-03-01T11:00:00Z");
-		await expectRefusal(token);
-		setTime("2026-03-01T10:59:59Z");
-		expect((await confirmReset(token)).status).toBe(204);
-	});
-
-	test("is replaced by a newer request", async () => {
-		const first = await receiveToken();
-		const second = await receiveToken();
-
-		await expectRefusal(first);
-		expect((await confirmReset(second)).status).toBe(204);
-	});
-
-	test("is refused when it is made up, without hashing the password", async () => {
+	test.each([
+		unknownCode,
+		"made-up",
+		"",
+		"UUUU-UUUU-UUUU-UUUU",
+		`${unknownCode} ${unknownCode}`,
+	])("is refused when it is %j, without hashing the password", async (code) => {
+		await issueCode();
 		const hash = vi.spyOn(argon2, "hash");
 
-		await expectRefusal("made-up");
+		await expectRefusal(confirmReset(code));
 
 		expect(hash).not.toHaveBeenCalled();
 	});
 
-	test("survives an invalid new password", async () => {
-		const token = await receiveToken();
-		for (const invalid of ["a".repeat(11), "a".repeat(129)]) {
-			const response = await confirmReset(token, invalid);
+	test("is accepted only in the authorization header", async () => {
+		const code = await issueCode();
+		const post = (path = confirmPath) =>
+			request(app).post(path).send({ newPassword });
+
+		await expectRefusal(post());
+		await expectRefusal(post(`${confirmPath}?code=${code}&token=${code}`));
+		await expectRefusal(
+			request(app).post(confirmPath).send({ token: code, code, newPassword }),
+		);
+		await expectRefusal(post().set("Cookie", `session=${code}`));
+		await expectRefusal(post().set("Cookie", petroCookie));
+		await expectRefusal(post().set("Authorization", code));
+		await expectRefusal(post().set("Authorization", `Basic ${code}`));
+
+		expect((await confirmReset(code)).status).toBe(204);
+	});
+
+	test("opens no other endpoint", async () => {
+		const code = await issueCode();
+
+		for (const path of ["/auth/me", "/employees", "/products"]) {
+			const response = await request(app)
+				.get(path)
+				.set("Authorization", `Bearer ${code}`)
+				.set("Cookie", `session=${code}`);
+			expect(response.status).toBe(401);
+		}
+	});
+});
+
+describe("the body", () => {
+	function sendRaw(code: string, body: string) {
+		return request(app)
+			.post(confirmPath)
+			.set("Authorization", `Bearer ${code}`)
+			.set("Content-Type", "application/json")
+			.send(body);
+	}
+	const oversized = JSON.stringify({ newPassword: "a".repeat(200_000) });
+
+	test.each([
+		["malformed", '{"newPassword"'],
+		["oversized", oversized],
+		["invalid", "{}"],
+	])("that is %s responds 401 with a bad code", async (_name, body) => {
+		await expectRefusal(sendRaw(unknownCode, body));
+	});
+
+	test("that is wrong does not use up a good code", async () => {
+		const code = await issueCode();
+
+		expect((await sendRaw(code, '{"newPassword"')).status).toBe(400);
+		expect((await sendRaw(code, oversized)).status).toBe(413);
+		for (const [secret, message] of [
+			[undefined, "Required"],
+			[123_456_789_012, "Required"],
+			["a".repeat(11), "Must have at least 12 characters"],
+			["a".repeat(129), "Must have at most 128 characters"],
+		]) {
+			const response = await sendRaw(
+				code,
+				JSON.stringify({ newPassword: secret }),
+			);
 			expect(response.status).toBe(400);
-			expect(Object.keys(response.body.error.fields)).toEqual(["newPassword"]);
+			expect(response.body).toEqual({
+				error: { message: "Invalid request", fields: { newPassword: message } },
+			});
 		}
 
-		expect((await confirmReset(token)).status).toBe(204);
+		expect((await confirmReset(code)).status).toBe(204);
 	});
 
-	test("needs a token and a new password", async () => {
-		const response = await request(app).post("/auth/password-reset/confirm");
-
-		expect(response.status).toBe(400);
-		expect(response.body).toEqual({
-			error: {
-				message: "Invalid request",
-				fields: { token: "Required", newPassword: "Required" },
-			},
-		});
+	test("may repeat the forgotten password", async () => {
+		expect((await confirmReset(await issueCode(), password)).status).toBe(204);
+		expect((await signIn("petro")).status).toBe(200);
 	});
 
-	test("accepts the forgotten password again", async () => {
-		const token = await receiveToken();
+	test.each(["{}", '{"newPassword"'])(
+		"%s responds 401 when the code is withdrawn while the body arrives",
+		async (body) => {
+			const code = await issueCode();
+			const server = createServer(app);
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const { port } = server.address() as AddressInfo;
 
-		expect((await confirmReset(token, password)).status).toBe(204);
-		expect((await signIn("olena-koval")).status).toBe(200);
-	});
+			const status = await new Promise((resolve, reject) => {
+				const sent = httpRequest(
+					{
+						port,
+						method: "POST",
+						path: confirmPath,
+						headers: {
+							Authorization: `Bearer ${code}`,
+							"Content-Type": "application/json",
+							"Content-Length": Buffer.byteLength(body),
+						},
+					},
+					(response) => {
+						response.resume();
+						resolve(response.statusCode);
+					},
+				);
+				sent.on("error", reject);
+				// Застосунок отримує запит першим і до цього обробника вже чекає на тіло
+				server.once("request", async () => {
+					await issueCode().catch(reject);
+					sent.end(body.slice(1));
+				});
+				sent.write(body.slice(0, 1));
+			});
+			await new Promise((resolve) => server.close(resolve));
 
-	test("changes only its own employee", async () => {
-		await registerPetro();
-		await confirmPetroEmail();
-		const token = await receiveToken("petro@example.com");
+			expect(status).toBe(401);
+		},
+	);
+});
 
-		expect((await confirmReset(token)).status).toBe(204);
-
-		const me = await request(app).get("/auth/me").set("Cookie", cookie);
-		expect(me.status).toBe(200);
-		expect((await signIn("olena-koval")).status).toBe(200);
-		expect((await signIn("petro", newPassword)).status).toBe(200);
-	});
-
-	test("stops working after a password change", async () => {
-		const token = await receiveToken();
+describe("a code stops working", () => {
+	test("after a password change", async () => {
+		const code = await issueCode();
 		const change = await request(app)
 			.post("/auth/password")
-			.set("Cookie", cookie)
+			.set("Cookie", petroCookie)
 			.send({ currentPassword: password, newPassword: "another passphrase" });
 		expect(change.status).toBe(204);
 
-		await expectRefusal(token);
+		await expectRefusal(confirmReset(code));
 	});
 
-	test("stops working after a change of the email, even when the old one returns", async () => {
-		const token = await receiveToken();
-		await changeContacts({ email: "new@example.com" });
-		await changeContacts({ email: administrator.email });
+	test("after a deactivation, even when access returns", async () => {
+		const code = await issueCode();
+		await changeAccess(petroId, "deactivate");
+		await expectRefusal(confirmReset(code));
+		await changeAccess(petroId, "activate");
 
-		await expectRefusal(token);
+		await expectRefusal(confirmReset(code));
+		expect((await signIn("petro")).status).toBe(200);
 	});
 
-	test("survives a change of the phone number and an equal email", async () => {
-		const token = await receiveToken();
-		await changeContacts({
-			email: "OLENA@example.com",
+	test("after the deactivation of its issuer, even when access returns", async () => {
+		const mariaCookie = await shop.register("maria", "administrator");
+		const code = await issueCode(petroId, mariaCookie);
+		await changeAccess(3, "deactivate");
+		await expectRefusal(confirmReset(code));
+		await changeAccess(3, "activate");
+
+		await expectRefusal(confirmReset(code));
+	});
+
+	test("after its issuer loses the role, even when the role returns", async () => {
+		const mariaCookie = await shop.register("maria", "administrator");
+		const code = await issueCode(petroId, mariaCookie);
+		await correct(3, { role: "manager" });
+		await expectRefusal(confirmReset(code));
+		await correct(3, { role: "administrator" });
+
+		await expectRefusal(confirmReset(code));
+	});
+});
+
+describe("a code keeps working", () => {
+	test("after changes of the employee's role and contacts", async () => {
+		const code = await issueCode();
+		await correct(petroId, {
+			role: "manager",
+			email: "new@example.com",
 			phone: "+380509998877",
 		});
 
-		expect((await confirmReset(token)).status).toBe(204);
+		expect((await confirmReset(code)).status).toBe(204);
 	});
 
-	test("stops working after deactivation, even when access returns", async () => {
-		await registerPetro();
-		await confirmPetroEmail();
-		const token = await receiveToken("petro@example.com");
-		await changeAccess("deactivate");
-		await changeAccess("activate");
-
-		await expectRefusal(token);
-		expect((await signIn("petro")).status).toBe(200);
-	});
-
-	test("changes nothing when the employee is deactivated during the reset", async () => {
-		await registerPetro();
-		await confirmPetroEmail();
-		const token = await receiveToken("petro@example.com");
-		const hash = argon2.hash;
-		vi.spyOn(argon2, "hash").mockImplementationOnce(async (...args) => {
-			await changeAccess("deactivate");
-			return hash(...args);
+	test("after other changes of its issuer and changes of another administrator", async () => {
+		await shop.register("maria", "administrator");
+		const code = await issueCode();
+		await correct(administrator.id, {
+			firstName: "Olha",
+			role: "administrator",
 		});
+		await correct(3, { role: "worker" });
 
-		await expectRefusal(token);
-		await changeAccess("activate");
-		expect((await signIn("petro")).status).toBe(200);
-	});
-
-	test("prevents a session for a sign-in with the old password that is in progress", async () => {
-		const token = await receiveToken();
-		const verify = argon2.verify;
-		vi.spyOn(argon2, "verify").mockImplementationOnce(async (...args) => {
-			const matches = await verify(...args);
-			expect((await confirmReset(token)).status).toBe(204);
-			return matches;
-		});
-
-		expect((await signIn("olena-koval")).status).toBe(401);
+		expect((await confirmReset(code)).status).toBe(204);
 	});
 });
 
-describe("reset request limits", () => {
-	const limitReached = {
-		error: { message: "Too many password reset requests, try again later" },
-	};
+describe("a change while the password is being hashed", () => {
+	test.each<[string, () => unknown]>([
+		["another code", () => issueCode()],
+		["a deactivation", () => changeAccess(petroId, "deactivate")],
+		["the issuer's deactivation", () => changeAccess(3, "deactivate")],
+		["the issuer's lost role", () => correct(3, { role: "worker" })],
+		// Зміна напряму в базі коду не відкликає: працює лише перевірка в транзакції
+		[
+			"a deactivation without a withdrawal",
+			() => shop.setDeactivatedAt(petroId, new Date()),
+		],
+		[
+			"the issuer's deactivation without a withdrawal",
+			() => shop.setDeactivatedAt(3, new Date()),
+		],
+		[
+			"the issuer's lost role without a withdrawal",
+			() => shop.setRole(3, "manager"),
+		],
+	])("refuses the reset and keeps the password: %s", async (_name, change) => {
+		const mariaCookie = await shop.register("maria", "administrator");
+		const code = await issueCode(petroId, mariaCookie);
+		changeWhileHashing(change);
 
-	async function requestResets(email: string, requests: number) {
-		for (let number = 0; number < requests; number += 1) {
-			expect((await requestReset({ email })).status).toBe(202);
-		}
-	}
+		await expectRefusal(confirmReset(code));
 
-	test.each(["olena@example.com", "nobody@example.com"])(
-		"refuse %s after 10 requests, for 15 minutes",
-		async (email) => {
-			setTime("2026-03-01T10:00:00Z");
-			await requestResets(email, 5);
-			await requestResets(email.toUpperCase(), 5);
+		await changeAccess(petroId, "activate");
+		expect((await signIn("petro")).status).toBe(200);
+		expect((await signIn("petro", newPassword)).status).toBe(401);
+	});
+});
 
-			const response = await requestReset({ email });
+test("a reset prevents a session for a sign-in with the old password that is in progress", async () => {
+	const code = await issueCode();
+	const verify = argon2.verify;
+	vi.spyOn(argon2, "verify").mockImplementationOnce(async (...args) => {
+		const matches = await verify(...args);
+		expect((await confirmReset(code)).status).toBe(204);
+		return matches;
+	});
 
-			expect(response.status).toBe(429);
-			expect(response.body).toEqual(limitReached);
-			expect(response.get("Retry-After")).toBe("900");
-			await requestResets("petro@example.com", 1);
-			setTime("2026-03-01T10:15:00Z");
-			await requestResets(email, 1);
-		},
+	expect((await signIn("petro")).status).toBe(401);
+});
+
+test("a failure during the reset changes nothing", async () => {
+	const code = await issueCode();
+	// Збій видалення сесій має скасувати вже записаний пароль і використання коду
+	shop.db.$client.exec(
+		"CREATE TRIGGER fail BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'failure'); END",
 	);
 
-	test("refuse every request from an IP address after 100, even invalid ones", async () => {
-		await Promise.all(
-			Array.from({ length: 9 }, (_, index) =>
-				requestResets(`employee-${index}@example.com`, 10),
-			),
-		);
-		for (let number = 0; number < 10; number += 1) {
-			expect((await requestReset({})).status).toBe(400);
-		}
+	expect((await confirmReset(code)).status).toBe(500);
 
-		const response = await requestReset();
+	shop.db.$client.exec("DROP TRIGGER fail");
+	expect(await sessionStatus(petroCookie)).toBe(200);
+	expect((await signIn("petro")).status).toBe(200);
+	expect((await confirmReset(code)).status).toBe(204);
+});
+
+describe("the limit of failed attempts", () => {
+	async function failAttempts(attempts: number, address = "203.0.113.1") {
+		const statuses: number[] = [];
+		for (let attempt = 0; attempt < attempts; attempt += 1) {
+			const response = await confirmReset(unknownCode).set(
+				"X-Forwarded-For",
+				address,
+			);
+			statuses.push(response.status);
+		}
+		return statuses;
+	}
+	const refusals = (attempts: number) => Array(attempts).fill(401);
+
+	test("refuses even a good code after 100 attempts, for 15 minutes", async () => {
+		setTime("2026-03-01T10:00:00Z");
+		administratorCookie = await shop.signIn("olena-koval");
+		const code = await issueCode();
+		const first = await confirmReset(unknownCode);
+		expect(first.get("RateLimit")).toContain("r=99;");
+		expect(first.get("RateLimit-Policy")).toContain("q=100; w=900;");
+		expect(await failAttempts(99)).toEqual(refusals(99));
+
+		const response = await confirmReset(code);
 
 		expect(response.status).toBe(429);
-		expect(response.body).toEqual(limitReached);
-	});
-
-	test("are separate from the sign-in limits", async () => {
-		for (let attempt = 0; attempt < 10; attempt += 1) {
-			await signIn(administrator.email, "wrong password");
-		}
-		expect((await signIn(administrator.email)).status).toBe(429);
-
-		await requestResets(administrator.email, 10);
-		expect((await signIn("olena-koval")).status).toBe(200);
-	});
-
-	test("write the reason to the log, without the email", async () => {
-		const log = captureLog();
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl,
-			...services.senders,
-		});
-		await requestResets("nobody@example.com", 10);
-		await requestReset({ email: "nobody@example.com" });
-
-		expect(log.text()).toContain(
-			'"reason":"email limit","msg":"Password reset request refused"',
-		);
-		expect(log.text()).not.toContain("nobody@example.com");
-	});
-});
-
-test("without SMTP the application warns at the start and every request responds 503", async () => {
-	const log = captureLog();
-	app = createApp({ db: connection.db, logger: log.logger });
-	expect(log.text()).toContain(
-		"SMTP is not configured: email confirmation and password reset are not available",
-	);
-
-	for (const body of [{ email: administrator.email }, {}]) {
-		const response = await requestReset(body);
-		expect(response.status).toBe(503);
 		expect(response.body).toEqual({
-			error: { message: "Password reset is not available" },
+			error: {
+				message: "Too many failed password reset attempts, try again later",
+			},
 		});
-	}
+		expect(response.get("Retry-After")).toBe("900");
+		setTime("2026-03-01T10:14:59Z");
+		expect((await confirmReset(code)).status).toBe(429);
+		setTime("2026-03-01T10:15:00Z");
+		expect(await failAttempts(1)).toEqual([401]);
+	});
+
+	test("does not count responses with 204 and 400", async () => {
+		await failAttempts(99);
+		const code = await issueCode();
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			expect((await confirmReset(code, "")).status).toBe(400);
+		}
+		expect((await confirmReset(code)).status).toBe(204);
+
+		expect(await failAttempts(2)).toEqual([401, 429]);
+	});
+
+	test("is separate from the limits of sign-in, which a reset does not clear", async () => {
+		for (let attempt = 0; attempt < 10; attempt += 1) {
+			await signIn("petro", "wrong password");
+		}
+		expect((await signIn("petro")).status).toBe(429);
+		expect((await confirmReset(await issueCode())).status).toBe(204);
+		expect((await signIn("petro", newPassword)).status).toBe(429);
+
+		expect(await failAttempts(101)).toEqual([...refusals(100), 429]);
+		expect((await signIn(administrator.username)).status).toBe(200);
+	});
+
+	test("ignores a forwarded address by default", async () => {
+		await failAttempts(100);
+
+		expect(await failAttempts(1, "203.0.113.2")).toEqual([429]);
+	});
+
+	test("uses the address added by a trusted proxy and groups IPv6 addresses", async () => {
+		app = createApp({ db: shop.db, logger: silentLogger, trustProxy: 1 });
+		await failAttempts(100);
+		expect(await failAttempts(1, "203.0.113.2")).toEqual([401]);
+		// Початок списку надсилає клієнт, проксі додає лише останню адресу
+		expect(await failAttempts(1, "203.0.113.9, 203.0.113.1")).toEqual([429]);
+
+		await failAttempts(100, "2001:db8:0:1::1");
+		expect(await failAttempts(1, "2001:db8:0:2::1")).toEqual([429]);
+		expect(await failAttempts(1, "2001:db8:0:100::1")).toEqual([401]);
+	});
 });
 
-describe("the log", () => {
-	test("explains why no email was sent, without the address", async () => {
-		await registerPetro();
-		const log = captureLog();
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl,
-			...services.senders,
-		});
+test("the removed request endpoint responds like every unknown address", async () => {
+	const post = () =>
+		request(app)
+			.post("/auth/password-reset/request")
+			.send({ email: "petro@example.com" });
 
-		await requestReset({ email: "nobody@example.com" });
-		await requestReset({ email: "petro@example.com" });
-		await confirmPetroEmail();
-		await changeAccess("deactivate");
-		await requestReset({ email: "petro@example.com" });
+	expect((await post()).status).toBe(401);
+	expect((await post().set("Cookie", petroCookie)).status).toBe(404);
+});
 
-		await vi.waitFor(() => {
-			expect(log.text()).toContain('"reason":"unknown email"');
-			expect(log.text()).toContain(
-				'"employeeId":2,"reason":"email is not confirmed"',
-			);
-			expect(log.text()).toContain(
-				'"employeeId":2,"reason":"employee is deactivated"',
-			);
-		});
-		expect(log.text()).not.toContain("@example.com");
+test("the log has the ids, but no codes, passwords and contacts", async () => {
+	let log = "";
+	app = createApp({
+		db: shop.db,
+		logger: pino({ level: "trace" }, { write: (line) => (log += line) }),
 	});
+	const code = await issueCode();
+	await confirmReset(unknownCode);
+	// Код, помилково надісланий в адресі, ще діє, тому теж не має потрапити в лог
+	for (const path of [
+		`${confirmPath}?code=${code}`,
+		`${confirmPath}/${code}`,
+		`/auth/password-reset/${code}`,
+		`/Auth/Password-Reset/Confirm?${code}`,
+	]) {
+		expect((await request(app).post(path).send({})).status).toBe(401);
+	}
+	expect((await confirmReset(code)).status).toBe(204);
+	const withdrawn = await issueCode();
+	changeWhileHashing(() => changeAccess(petroId, "deactivate"));
+	await expectRefusal(confirmReset(withdrawn));
 
-	test("contains a sending failure, but no tokens and passwords", async () => {
-		const log = captureLog();
-		const tokens: string[] = [];
-		const echoing = await startMailServer((email) => {
-			tokens.push(resetToken(email));
-			if (tokens.length > 1) throw new Error(`Rejected link: ${tokens[1]}`);
-		});
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl,
-			sendEmail: echoing.sendEmail,
-		});
-		expect((await requestReset()).status).toBe(202);
-		await vi.waitFor(() => expect(tokens).toHaveLength(1), 5000);
-		const [token = ""] = tokens;
-		expect((await confirmReset(token)).status).toBe(204);
-		expect((await confirmReset(token)).status).toBe(400);
-
-		expect((await requestReset()).status).toBe(202);
-		await vi.waitFor(
-			() => expect(log.text()).toContain("Rejected link: [token]"),
-			5000,
-		);
-		await echoing.close();
-
-		expect(log.text()).toContain("Password reset link was not sent");
-		expect(tokens).toHaveLength(2);
-		for (const secret of [...tokens, newPassword]) {
-			expect(log.text()).not.toContain(secret);
-		}
-	});
-
-	test("contains no token when the email server repeats the encoded email", async () => {
-		const log = captureLog();
-		let token = "";
-		let encodedLink = "";
-		const echoing = await startMailServer((email) => {
-			token = resetToken(email);
-			encodedLink = email.raw.slice(email.raw.indexOf("https://"));
-			throw new Error(`Rejected email: ${encodedLink}`);
-		});
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl: "https://inventory.example.com/reset-password",
-			sendEmail: echoing.sendEmail,
-		});
-
-		expect((await requestReset()).status).toBe(202);
-		await vi.waitFor(
-			() => expect(log.text()).toContain("Rejected email"),
-			5000,
-		);
-		await echoing.close();
-
-		// Токен розірвано переносом рядка, інакше тест нічого не перевіряє
-		expect(encodedLink).not.toContain(token);
-		expect(log.text()).toContain("[token]");
-		expect(log.text()).not.toContain(token.slice(0, 6));
-		expect(log.text()).not.toContain(token.slice(-6));
-	});
-
-	test("contains the cause when the email server is unreachable", async () => {
-		const stopped = await startMailServer();
-		await stopped.close();
-		const log = captureLog();
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl,
-			sendEmail: stopped.sendEmail,
-		});
-
-		expect((await requestReset()).status).toBe(202);
-
-		await vi.waitFor(() => expect(log.text()).toContain("ECONNREFUSED"), 5000);
-	});
-
-	test("contains a failure of the database, and the response is still 202", async () => {
-		const log = captureLog();
-		app = createApp({
-			db: connection.db,
-			logger: log.logger,
-			passwordResetUrl,
-			...services.senders,
-		});
-		vi.spyOn(connection.db, "transaction").mockImplementationOnce(() => {
-			throw new Error("Database is locked");
-		});
-
-		expect((await requestReset()).status).toBe(202);
-
-		await vi.waitFor(() => expect(log.text()).toContain("Database is locked"));
-	});
+	const ids = '"employeeId":2,"way":"administrator","administratorId":1';
+	expect(log).toContain(`${ids},"msg":"Reset code issued"`);
+	expect(log).toContain(`${ids},"msg":"Password reset"`);
+	expect(log).toContain(
+		'"employeeId":2,"reason":"unusable code","msg":"Password reset refused"',
+	);
+	expect(log).toContain('"url":"/auth/password-reset/confirm"');
+	for (const secret of [
+		code,
+		withdrawn,
+		unknownCode,
+		newPassword,
+		"petro@example.com",
+		"+380501112233",
+	]) {
+		expect(log).not.toContain(secret);
+	}
 });

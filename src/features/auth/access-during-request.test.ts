@@ -6,8 +6,6 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { startStockApp } from "../../shared/testing/stock-app.js";
 import { administrator } from "../../shared/testing/test-app.js";
-import { employees } from "../employees/schema.js";
-import { createPasswordReset } from "./password-resets.js";
 import { sessions } from "./schema.js";
 import { endAllSessions } from "./sessions.js";
 
@@ -246,18 +244,14 @@ describe("a session that ends while the body arrives", () => {
 	}
 
 	async function resetPassword() {
-		shop.db
-			.update(employees)
-			.set({ emailConfirmedAt: new Date() })
-			.where(eq(employees.id, mariaId))
-			.run();
-		const reset = createPasswordReset(shop.db, "maria@example.com");
+		const issued = await request(shop.app)
+			.post(`/employees/${mariaId}/password-reset`)
+			.set("Cookie", shop.administratorCookie);
+		expect(issued.status).toBe(201);
 		const response = await request(shop.app)
 			.post("/auth/password-reset/confirm")
-			.send({
-				token: reset.ok ? reset.token : "",
-				newPassword: "new secret passphrase",
-			});
+			.set("Authorization", `Bearer ${issued.body.code}`)
+			.send({ newPassword: "new secret passphrase" });
 		expect(response.status).toBe(204);
 	}
 
@@ -338,6 +332,9 @@ describe("a change just before the write", () => {
 		[employeeWrite, "POST", "/employees/1/deactivate", {}],
 		[employeeWrite, "POST", "/employees/2/deactivate", {}],
 		[employeeWrite, "POST", "/employees/99/deactivate", {}],
+		[employeeWrite, "POST", "/employees/1/password-reset", {}],
+		[employeeWrite, "POST", "/employees/2/password-reset", {}],
+		[employeeWrite, "POST", "/employees/99/password-reset", {}],
 		[employeeWrite, "POST", "/employees/1/activate", {}],
 		[employeeWrite, "POST", "/employees/99/activate", {}],
 		[productWrite, "POST", "/products", { name: "Мед", unit: "piece" }],

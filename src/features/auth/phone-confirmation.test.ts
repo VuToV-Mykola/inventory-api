@@ -277,7 +277,9 @@ describe("phone confirmation", () => {
 test("the application warns at the start and phone codes are not available", async () => {
 	const log = captureLog();
 	app = createApp({ db: connection.db, logger: log.logger });
-	expect(log.text()).toContain("Telegram is not configured");
+	expect(log.text()).toContain(
+		"Telegram is not configured: phone confirmation and password reset in Telegram are not available",
+	);
 
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const response = await requestCode("phone");

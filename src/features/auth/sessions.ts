@@ -6,7 +6,7 @@ import { sessions } from "./schema.js";
 
 const sessionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
-export function createToken() {
+function createToken() {
 	return randomBytes(32).toString("base64url");
 }
 

@@ -1,10 +1,12 @@
 import "dotenv/config";
 import { pino } from "pino";
 import { createApp } from "./app.js";
+import { startResetRequestsByEmail } from "./features/auth/reset-requests-by-email.js";
 import { startTelegramPolling } from "./features/auth/telegram-chats.js";
 import { loadConfig } from "./shared/config/config.js";
 import { openDatabase } from "./shared/db/database.js";
 import { createEmailSender } from "./shared/email/email-sender.js";
+import { createImapMailbox } from "./shared/email/mailbox.js";
 import { prepareGracefulClose } from "./shared/http/graceful-close.js";
 import { createTelegramBot } from "./shared/telegram/telegram-bot.js";
 
@@ -12,16 +14,17 @@ const config = loadConfig(process.env);
 const logger = pino({ level: config.logLevel });
 const connection = openDatabase(config.databasePath);
 const telegramBot = config.telegram && createTelegramBot(config.telegram);
+const sendEmail = config.smtp && createEmailSender(config.smtp);
 const app = createApp({
 	db: connection.db,
 	logger,
 	cookieSecure: config.cookieSecure,
 	trustProxy: config.trustProxy,
-	sendEmail: config.smtp && createEmailSender(config.smtp),
-	passwordResetUrl: config.passwordResetUrl,
+	sendEmail,
 	telegramBot,
 });
 let stopPolling = async () => {};
+let stopResetRequestsByEmail = async () => {};
 
 // Express 5 передає сюди й помилку запуску, наприклад зайнятий порт
 const server = app.listen(config.port, (error?: Error) => {
@@ -39,6 +42,17 @@ const server = app.listen(config.port, (error?: Error) => {
 			bot: telegramBot,
 		});
 	}
+	stopResetRequestsByEmail = startResetRequestsByEmail({
+		db: connection.db,
+		logger,
+		sendEmail,
+		mailbox: config.imap && createImapMailbox(config.imap),
+		ownAddresses: [
+			config.smtp?.from,
+			config.smtp?.credentials?.user,
+			config.imap?.user,
+		],
+	});
 });
 
 const closeServer = prepareGracefulClose(server);
@@ -51,9 +65,12 @@ function shutdown(signal: NodeJS.Signals) {
 
 	logger.info({ signal }, "Server stopping");
 	const pollingStopped = stopPolling();
-	// Базу закриваємо лише після того, як завершаться поточні запити й опитування Telegram
+	const mailboxStopped = stopResetRequestsByEmail();
+	// Базу закриваємо лише після того, як завершаться поточні запити,
+	// опитування Telegram і перевірка пошти
 	closeServer(async () => {
 		await pollingStopped;
+		await mailboxStopped;
 		connection.close();
 		logger.info("Server stopped");
 	});

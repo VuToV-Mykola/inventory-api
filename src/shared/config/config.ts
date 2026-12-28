@@ -1,15 +1,16 @@
 import { z } from "zod";
 import type { SmtpConfig } from "../email/email-sender.js";
+import type { ImapConfig } from "../email/mailbox.js";
 import type { TelegramConfig } from "../telegram/telegram-bot.js";
 
-// Адреса сторінки скидання пароля потрібна лише в листах, тому належить до цієї ж групи
-const smtpServer = [
-	"SMTP_HOST",
-	"SMTP_PORT",
-	"SMTP_FROM",
-	"PASSWORD_RESET_URL",
-] as const;
+const smtpServer = ["SMTP_HOST", "SMTP_PORT", "SMTP_FROM"] as const;
 const smtpCredentials = ["SMTP_USER", "SMTP_PASSWORD"] as const;
+const imapVariables = [
+	"IMAP_HOST",
+	"IMAP_PORT",
+	"IMAP_USER",
+	"IMAP_PASSWORD",
+] as const;
 const telegramVariables = [
 	"TELEGRAM_BOT_TOKEN",
 	"TELEGRAM_BOT_USERNAME",
@@ -38,12 +39,10 @@ const variablesSchema = z.object({
 	SMTP_FROM: z.email("Must be a valid email address").optional(),
 	SMTP_USER: z.string().min(1).optional(),
 	SMTP_PASSWORD: z.string().min(1).optional(),
-	PASSWORD_RESET_URL: z
-		.url({
-			protocol: /^https?$/,
-			message: "Must be an address that starts with https:// or http://",
-		})
-		.optional(),
+	IMAP_HOST: z.string().min(1).optional(),
+	IMAP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+	IMAP_USER: z.string().min(1).optional(),
+	IMAP_PASSWORD: z.string().min(1).optional(),
 	TELEGRAM_BOT_TOKEN: z
 		.string()
 		.regex(
@@ -70,11 +69,12 @@ const envSchema = variablesSchema.superRefine((env, context) => {
 		}
 	};
 
-	if ([...smtpServer, ...smtpCredentials].some(isSet)) {
-		requireAll(
-			smtpServer,
-			"Required when any SMTP variable or PASSWORD_RESET_URL is set",
-		);
+	// Код, запитаний листом, надсилає SMTP, тому IMAP без нього не працює
+	if ([...smtpServer, ...smtpCredentials, ...imapVariables].some(isSet)) {
+		requireAll(smtpServer, "Required when any SMTP or IMAP variable is set");
+	}
+	if (imapVariables.some(isSet)) {
+		requireAll(imapVariables, "Required when any IMAP variable is set");
 	}
 	if (smtpCredentials.some(isSet)) {
 		requireAll(
@@ -103,6 +103,13 @@ function smtpConfig(env: Variables): SmtpConfig | undefined {
 	};
 }
 
+function imapConfig(env: Variables): ImapConfig | undefined {
+	const { IMAP_HOST: host, IMAP_PORT: port } = env;
+	const { IMAP_USER: user, IMAP_PASSWORD: password } = env;
+	if (!host || !port || !user || !password) return undefined;
+	return { host, port, user, password };
+}
+
 function telegramConfig(env: Variables): TelegramConfig | undefined {
 	const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: username } = env;
 	return token && username ? { token, username } : undefined;
@@ -124,7 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
 		cookieSecure: result.data.COOKIE_SECURE,
 		trustProxy: result.data.TRUST_PROXY,
 		smtp: smtpConfig(result.data),
-		passwordResetUrl: result.data.PASSWORD_RESET_URL,
+		imap: imapConfig(result.data),
 		telegram: telegramConfig(result.data),
 	};
 }

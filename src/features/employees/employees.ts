@@ -1,11 +1,15 @@
 import { asc, count, eq, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import {
-	confirmedAtFields,
 	deleteConfirmationCode,
 	deleteConfirmationCodes,
 } from "../auth/confirmation-codes.js";
-import { deletePasswordReset } from "../auth/password-resets.js";
+import { confirmedAtFields } from "../auth/confirmed-contacts.js";
+import {
+	issueResetCode,
+	withdrawResetCodes,
+	withdrawResetCodesIssuedBy,
+} from "../auth/password-resets.js";
 import { type Author, writeAsAuthor } from "../auth/role-check.js";
 import { contactTypes } from "../auth/schema.js";
 import {
@@ -148,7 +152,8 @@ export function deactivateEmployee(
 
 		endAllSessions(tx, id);
 		deleteConfirmationCodes(tx, id);
-		deletePasswordReset(tx, id);
+		withdrawResetCodes(tx, id);
+		withdrawResetCodesIssuedBy(tx, id);
 		const deactivated = tx
 			.update(employees)
 			.set({ deactivatedAt: new Date() })
@@ -169,6 +174,35 @@ export function activateEmployee(db: Database, { id, author }: EmployeeAction) {
 			.get();
 		if (!employee) return { ok: false, reason: "unknown employee" } as const;
 		return { ok: true, employee } as const;
+	});
+}
+
+export function issueCodeFromAdministrator(
+	db: Database,
+	{ id, author }: EmployeeAction,
+) {
+	return writeAsAuthor(db, author, (tx, administrator) => {
+		// Інакше той, хто має чужу відкриту сесію, замінив би пароль без поточного
+		if (id === administrator.id) {
+			return { ok: false, reason: "own record" } as const;
+		}
+
+		const employee = tx
+			.select()
+			.from(employees)
+			.where(eq(employees.id, id))
+			.get();
+		if (!employee) return { ok: false, reason: "unknown employee" } as const;
+		if (employee.deactivatedAt) {
+			return { ok: false, reason: "deactivated employee" } as const;
+		}
+
+		const issued = issueResetCode(tx, {
+			employeeId: id,
+			way: "administrator",
+			administratorId: administrator.id,
+		});
+		return { ok: true, administratorId: administrator.id, ...issued } as const;
 	});
 }
 
@@ -205,8 +239,11 @@ export function changeEmployee(
 		for (const contact of contactTypes.filter(isChanged)) {
 			values[confirmedAtFields[contact]] = null;
 			deleteConfirmationCode(tx, id, contact);
-			if (contact === "email") deletePasswordReset(tx, id);
+			withdrawResetCodes(tx, id, contact);
 		}
+		if (isChanged("phone")) values.telegramUserId = null;
+		// Разом із роллю адміністратор втрачає і видані ним коди
+		if (isChanged("role")) withdrawResetCodesIssuedBy(tx, id);
 		const corrected = tx
 			.update(employees)
 			.set(values)
@@ -248,7 +285,7 @@ export async function changePassword(
 				.where(eq(employees.id, employee.id))
 				.run();
 			endOtherSessions(tx, employee.id, sessionToken);
-			deletePasswordReset(tx, employee.id);
+			withdrawResetCodes(tx, employee.id);
 			return { ok: true } as const;
 		},
 		// Блокує запис від початку, а не після читання працівника

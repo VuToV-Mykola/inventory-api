@@ -1,4 +1,5 @@
 import { Router } from "express";
+import type { Logger } from "pino";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
@@ -12,6 +13,7 @@ import {
 	activateEmployee,
 	changeEmployee,
 	deactivateEmployee,
+	issueCodeFromAdministrator,
 	listEmployees,
 	registerEmployee,
 	toEmployeeResponse,
@@ -25,7 +27,12 @@ function employeeId(value: unknown) {
 	return parseId(value, employeeNotFound);
 }
 
-export function createEmployeesRouter(db: Database) {
+interface EmployeesDependencies {
+	db: Database;
+	logger: Logger;
+}
+
+export function createEmployeesRouter({ db, logger }: EmployeesDependencies) {
 	const router = Router();
 	const parseBody = jsonFromAuthor(db);
 
@@ -95,6 +102,36 @@ export function createEmployeesRouter(db: Database) {
 			});
 			if (!activation.ok) throw employeeNotFound();
 			res.json(toEmployeeResponse(activation.employee));
+		},
+	);
+
+	router.post(
+		"/employees/:id/password-reset",
+		requireRole("administrator"),
+		(req, res) => {
+			const id = employeeId(req.params.id);
+			const issued = issueCodeFromAdministrator(db, {
+				id,
+				author: res.locals.author,
+			});
+			if (!issued.ok) {
+				if (issued.reason === "unknown employee") throw employeeNotFound();
+				throw new HttpError(
+					409,
+					issued.reason === "own record"
+						? "You cannot issue a reset code to yourself"
+						: "Employee is deactivated",
+				);
+			}
+			const { administratorId, code, expiresAt } = issued;
+			logger.info(
+				{ employeeId: id, way: "administrator", administratorId },
+				"Reset code issued",
+			);
+			res
+				.set("Cache-Control", "no-store")
+				.status(201)
+				.json({ code, expiresAt });
 		},
 	);
 

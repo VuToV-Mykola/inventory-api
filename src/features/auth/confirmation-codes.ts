@@ -1,21 +1,15 @@
 import { createHash, randomInt } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
-import { type Employee, employees } from "../employees/schema.js";
+import { employees } from "../employees/schema.js";
+import { confirmedAtFields } from "./confirmed-contacts.js";
+import { withdrawResetCodes } from "./password-resets.js";
 import { type ContactType, confirmationCodes } from "./schema.js";
 import { findSessionEmployee } from "./sessions.js";
+import { findTelegramChat } from "./telegram-chats.js";
 
 export const codeLifetimeMinutes = 10;
 const maxFailedAttempts = 5;
-
-export const confirmedAtFields = {
-	email: "emailConfirmedAt",
-	phone: "phoneConfirmedAt",
-} as const;
-
-export function isConfirmed(employee: Employee, contact: ContactType) {
-	return employee[confirmedAtFields[contact]] !== null;
-}
 
 function hashCode(code: string) {
 	return createHash("sha256").update(code).digest("hex");
@@ -33,7 +27,8 @@ interface CodeRequest {
 	contact: ContactType;
 }
 
-// Повертає код і адресу, на яку його треба надіслати
+// Повертає код і того, кому його треба надіслати. Акаунт Telegram обираємо тут один раз:
+// підтвердження має записати саме той, який отримав код
 export function createConfirmationCode(
 	db: Database,
 	{ sessionToken, contact }: CodeRequest,
@@ -45,8 +40,14 @@ export function createConfirmationCode(
 
 			const code = String(randomInt(1_000_000)).padStart(6, "0");
 			const contactValue = employee[contact];
+			const telegramUserId =
+				contact === "phone" ? findTelegramChat(tx, contactValue) : null;
+			if (telegramUserId === undefined) {
+				return { ok: false, reason: "no chat" } as const;
+			}
 			const values = {
 				contactValue,
+				telegramUserId,
 				codeHash: hashCode(code),
 				failedAttempts: 0,
 				expiresAt: new Date(Date.now() + codeLifetimeMinutes * 60 * 1000),
@@ -58,7 +59,7 @@ export function createConfirmationCode(
 					set: values,
 				})
 				.run();
-			return { ok: true, code, contactValue } as const;
+			return { ok: true, code, contactValue, telegramUserId } as const;
 		},
 		// Блокує запис від початку, а не після читання працівника
 		{ behavior: "immediate" },
@@ -103,9 +104,18 @@ export function confirmContact(
 			}
 
 			tx.delete(confirmationCodes).where(isCodeFor(employee.id, contact)).run();
+			const { telegramUserId } = saved;
+			const isPhone = contact === "phone";
+			// Код скидання отримав попередній акаунт, який уже не належить працівнику
+			if (isPhone && telegramUserId !== employee.telegramUserId) {
+				withdrawResetCodes(tx, employee.id, "phone");
+			}
 			const confirmed = tx
 				.update(employees)
-				.set({ [confirmedAtFields[contact]]: new Date() })
+				.set({
+					[confirmedAtFields[contact]]: new Date(),
+					...(isPhone && { telegramUserId }),
+				})
 				.where(eq(employees.id, employee.id))
 				.returning()
 				.get();

@@ -50,7 +50,6 @@ describe("loadConfig", () => {
 			SMTP_HOST: "smtp.example.com",
 			SMTP_PORT: "587",
 			SMTP_FROM: "shop@example.com",
-			PASSWORD_RESET_URL: "https://inventory.example.com/reset-password",
 		};
 		const credentials = { SMTP_USER: "shop", SMTP_PASSWORD: "smtp secret" };
 
@@ -75,23 +74,15 @@ describe("loadConfig", () => {
 			});
 		});
 
-		test("reads the page that the password reset link opens", () => {
-			expect(loadConfig(server).passwordResetUrl).toBe(
-				"https://inventory.example.com/reset-password",
-			);
-		});
-
-		test("allows a local page over plain HTTP", () => {
-			const env = { ...server, PASSWORD_RESET_URL: "http://localhost:5173/" };
-
-			expect(loadConfig(env).passwordResetUrl).toBe("http://localhost:5173/");
-		});
-
-		test("names every missing variable when only the reset page is set", () => {
-			const env = { PASSWORD_RESET_URL: server.PASSWORD_RESET_URL };
-
-			expect(() => loadConfig(env)).toThrow(/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s);
-		});
+		test.each(["https://inventory.example.com/reset", "", "not an address"])(
+			"ignores the removed PASSWORD_RESET_URL=%j",
+			(PASSWORD_RESET_URL) => {
+				expect(loadConfig({ PASSWORD_RESET_URL })).toEqual(loadConfig({}));
+				expect(loadConfig({ ...server, PASSWORD_RESET_URL })).toEqual(
+					loadConfig(server),
+				);
+			},
+		);
 
 		test.each(Object.keys({ ...server, ...credentials }))(
 			"stops the startup and names the missing %s",
@@ -104,7 +95,7 @@ describe("loadConfig", () => {
 
 		test("names every missing variable when only credentials are set", () => {
 			expect(() => loadConfig(credentials)).toThrow(
-				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM.*PASSWORD_RESET_URL/s,
+				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s,
 			);
 		});
 
@@ -115,9 +106,6 @@ describe("loadConfig", () => {
 			["SMTP_FROM", "shop"],
 			["SMTP_USER", ""],
 			["SMTP_PASSWORD", ""],
-			["PASSWORD_RESET_URL", ""],
-			["PASSWORD_RESET_URL", "inventory.example.com/reset-password"],
-			["PASSWORD_RESET_URL", "javascript:alert(1)"],
 		])("rejects %s=%j and names the variable", (name, value) => {
 			const env = { ...server, ...credentials, [name]: value };
 
@@ -130,6 +118,74 @@ describe("loadConfig", () => {
 			expect(() => loadConfig(env)).toThrow(
 				expect.objectContaining({
 					message: expect.not.stringContaining("smtp secret"),
+				}),
+			);
+		});
+	});
+
+	describe("IMAP", () => {
+		const smtp = {
+			SMTP_HOST: "smtp.example.com",
+			SMTP_PORT: "587",
+			SMTP_FROM: "shop@example.com",
+		};
+		const imap = {
+			IMAP_HOST: "imap.example.com",
+			IMAP_PORT: "993",
+			IMAP_USER: "shop@example.com",
+			IMAP_PASSWORD: "imap secret",
+		};
+
+		test("is off when only SMTP is set", () => {
+			expect(loadConfig(smtp).imap).toBeUndefined();
+			expect(loadConfig(smtp).smtp).toBeDefined();
+		});
+
+		test("reads the mailbox", () => {
+			expect(loadConfig({ ...smtp, ...imap }).imap).toEqual({
+				host: "imap.example.com",
+				port: 993,
+				user: "shop@example.com",
+				password: "imap secret",
+			});
+		});
+
+		test.each(Object.keys({ ...smtp, ...imap }))(
+			"stops the startup and names the missing %s",
+			(name) => {
+				const env = { ...smtp, ...imap, [name]: undefined };
+
+				expect(() => loadConfig(env)).toThrow(name);
+			},
+		);
+
+		test("needs the SMTP settings and names every missing variable", () => {
+			expect(() => loadConfig(imap)).toThrow(
+				/SMTP_HOST.*SMTP_PORT.*SMTP_FROM/s,
+			);
+			expect(() => loadConfig({ ...smtp, IMAP_HOST: "x" })).toThrow(
+				/IMAP_PORT.*IMAP_USER.*IMAP_PASSWORD/s,
+			);
+		});
+
+		test.each([
+			["IMAP_HOST", ""],
+			["IMAP_PORT", ""],
+			["IMAP_PORT", "70000"],
+			["IMAP_USER", ""],
+			["IMAP_PASSWORD", ""],
+		])("rejects %s=%j and names the variable", (name, value) => {
+			const env = { ...smtp, ...imap, [name]: value };
+
+			expect(() => loadConfig(env)).toThrow(name);
+		});
+
+		test("does not show the password in the error", () => {
+			const env = { ...smtp, ...imap, IMAP_PORT: "abc" };
+
+			expect(() => loadConfig(env)).toThrow(
+				expect.objectContaining({
+					message: expect.not.stringContaining("imap secret"),
 				}),
 			);
 		});
