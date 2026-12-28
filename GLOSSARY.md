@@ -49,15 +49,19 @@ The return of access to a deactivated employee. It does not restore their earlie
 _Avoid_: Unblocking, restoration, re-registration
 
 **Password reset**:
-The replacement of a forgotten password by an employee who proves control of their email address. It differs from a password change, which requires the current password.
+The replacement of a forgotten password by an employee who proves who they are: through a confirmed contact, to an administrator, or, for an administrator, by access to the server. It differs from a password change, which requires the current password.
 _Avoid_: Password recovery, password change
+
+**Reset code**:
+A single-use, short-lived permission to set a new password for one employee. It does not start a session.
+_Avoid_: Reset link, token, confirmation code
 
 **Contact**:
 An employee's email address or phone number. Each belongs to one employee only.
 _Avoid_: Credentials, contact details
 
 **Contact confirmation**:
-The proof by an employee that a contact belongs to them. An employee of any role needs it only to reset a forgotten password on their own. Registration, access and a password change do not depend on it. A contact changed by an administrator becomes unconfirmed.
+The proof by an employee that a contact belongs to them. An employee of any role needs it only to reset a forgotten password on their own, and one confirmed contact is enough. Registration, access and a password change do not depend on it. A contact changed by an administrator becomes unconfirmed.
 _Avoid_: Verification, validation, activation
 
 ### Stock
