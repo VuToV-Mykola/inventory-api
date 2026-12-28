@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The first heading is `## Agent skills`, and the content of its block has not changed.
-- [ ] The section `## Tickets` says that tickets are closed one at a time, each with its own closing commit.
-- [ ] The section `## Commits` says that the code of a ticket is committed together with its tests.
-- [ ] The rule about the review has not changed.
-- [ ] Nothing else in `CLAUDE.md` has changed.
-- [ ] Lint, type check, tests and build pass.
+- [x] The first heading is `## Agent skills`, and the content of its block has not changed.
+- [x] The section `## Tickets` says that tickets are closed one at a time, each with its own closing commit.
+- [x] The section `## Commits` says that the code of a ticket is committed together with its tests.
+- [x] The rule about the review has not changed.
+- [x] Nothing else in `CLAUDE.md` has changed.
+- [x] Lint, type check, tests and build pass.
