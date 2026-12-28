@@ -1,6 +1,6 @@
 # Service setup
 
-The API sends confirmation codes by email and through a Telegram bot. This guide sets up both from the beginning. The API also starts without them, and employees can do their daily work, but then they cannot confirm their contacts. A password reset with a code from an administrator needs neither service.
+The API sends confirmation codes by email and through a Telegram bot. The bot also sends reset codes for forgotten passwords. This guide sets up both from the beginning. The API also starts without them, and employees can do their daily work, but then they cannot confirm their contacts. A password reset with a code from an administrator needs neither service.
 
 Keep real credentials only in the local `.env` file or in the secret storage of the server. Do not commit them, and do not send them in messages.
 
@@ -116,6 +116,19 @@ Use a separate bot for each environment, because only one server can receive the
 
 The bot accepts only the employee's own number, not a contact from the address book. After an administrator changes the phone number, the employee shares the new one from the Telegram account that uses it.
 
+The API records the Telegram account that received the confirmation code. Only this account can receive a reset code. An employee signs in and repeats the steps above from the right account in two cases:
+
+- They have a new Telegram account on the same number.
+- They confirmed the number before the API recorded Telegram accounts.
+
+### Reset a forgotten password
+
+An employee with a confirmed phone number does this without an administrator:
+
+1. Send `/reset` to the bot in a private chat.
+2. Press **Share my phone number** within 10 minutes and agree.
+3. Send the code from the chat with a new password to `POST /auth/password-reset/confirm`, see [Password reset](../README.md#password-reset). The code works for 15 minutes.
+
 ### Find out why a Telegram code did not arrive
 
 Look at the response to `POST /auth/contacts/phone/code` first:
@@ -123,7 +136,7 @@ Look at the response to `POST /auth/contacts/phone/code` first:
 | Response | Meaning                                                                                                |
 | -------- | ------------------------------------------------------------------------------------------------------ |
 | 202      | Telegram accepted the message. Check the chat with the bot in the account that shared the number last. |
-| 409      | The phone number is already confirmed, or was not shared with the bot yet. The message says which.     |
+| 409      | The number is already confirmed with this account, or not shared yet. The message says which.          |
 | 429      | Too many requests: 1 per minute and 5 per hour. Wait for the time in the `Retry-After` header.         |
 | 502      | Telegram refused the message or did not answer in time. The log has the cause.                         |
 | 503      | The bot is not configured.                                                                             |
@@ -139,6 +152,30 @@ After a 502, find `Confirmation code was not sent` in the log. If the bot does n
 | `409`                                  | Another server uses the same bot, or the bot has a webhook. Stop the other server, or call `deleteWebhook` once. |
 | `429`                                  | Too many messages in a short time. Try again later.                                                              |
 | `ENOTFOUND`, `ECONNREFUSED`, `timeout` | Check whether the network or the hosting blocks `api.telegram.org`.                                              |
+
+### Find out why a reset code did not arrive
+
+| The bot answers                             | What to do                                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `A reset code cannot be sent to this chat.` | Ask an administrator for a code. The log has the reason, see below.                                   |
+| `Too many requests.`                        | Wait, then send `/reset` again: 1 request per minute and 5 per hour.                                  |
+| `Your phone number is linked.`              | The 10 minutes ended, or the server restarted. Send `/reset` and share the number again.              |
+| `This is not your own phone number.`        | Use the button of the bot, not a contact from the address book.                                       |
+| nothing                                     | Wait a minute and send `/reset` again. If this does not help, ask an administrator and check the log. |
+
+The bot ignores `/reset` in a group and a message that waited longer than 15 minutes, for example while the server was stopped.
+
+The log never contains the phone number, the code or the answer of Telegram. Find the message and its `reason`. `employeeId` is there when it is known:
+
+| Message and `reason`                                         | What it means                                                                                   |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `Reset code refused`, `unknown phone number`                 | No employee has this number. Compare it with the record.                                        |
+| `Reset code refused`, `unconfirmed phone number`             | The employee signs in with a code from an administrator and confirms the number.                |
+| `Reset code refused`, `another Telegram account`             | The number was confirmed with another account, or before accounts were recorded. Confirm again. |
+| `Reset code refused`, `deactivated employee`                 | An administrator returns the access first.                                                      |
+| `Reset code refused`, `minute limit` or `hour limit`         | Too many requests.                                                                              |
+| `Password reset message was not sent`, `sending failure`     | Telegram refused the message or did not answer. The employee may have blocked the bot.          |
+| `Password reset message was not handled`, `database failure` | Check the database file and the free space on the disk.                                         |
 
 Sources: [introduction to bots](https://core.telegram.org/bots), [BotFather](https://core.telegram.org/bots/features#botfather), [Bot API](https://core.telegram.org/bots/api), [bots FAQ](https://core.telegram.org/bots/faq).
 
@@ -166,5 +203,14 @@ Password reset, for the registered employee:
 2. As the administrator, request a code with `POST /employees/:id/password-reset`: 201.
 3. Send the code in the header `Authorization: Bearer <code>` and a new password as `newPassword` to `POST /auth/password-reset/confirm`: 204. Repeat the request: 401.
 4. Request `GET /auth/me` with the old cookie: 401. Sign in with the new password: 200.
+
+Password reset in Telegram, for the same employee with a confirmed phone number:
+
+1. Sign in as the employee and keep the cookie.
+2. Send `/reset` to the bot and share the number with the button: a real message with a reset code arrives.
+3. Send the code and a new password to `POST /auth/password-reset/confirm`: 204. Repeat the request: 401.
+4. Request `GET /auth/me` with the old cookie: 401. Sign in with the new password: 200.
+5. Share the number without `/reset`: the bot answers that it is linked, and no code arrives.
+6. Send `/reset` from a Telegram account of another person and share their number: the bot advises to ask an administrator.
 
 Record the date, the environment and the result in the ticket.

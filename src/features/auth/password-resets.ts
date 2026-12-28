@@ -4,11 +4,12 @@ import { alias } from "drizzle-orm/sqlite-core";
 import type { Database } from "../../shared/db/database.js";
 import { hashPassword } from "../employees/password.js";
 import { employees } from "../employees/schema.js";
-import { isConfirmed } from "./confirmation-codes.js";
+import { isConfirmed } from "./confirmed-contacts.js";
 import { type ContactType, resetCodes } from "./schema.js";
 import { endAllSessions, hashToken } from "./sessions.js";
 
-const codeLifetimeMs = 15 * 60 * 1000;
+export const resetCodeLifetimeMinutes = 15;
+const codeLifetimeMs = resetCodeLifetimeMinutes * 60 * 1000;
 
 // Crockford Base32: без I, L, O та U, які легко сплутати, коли код диктують
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

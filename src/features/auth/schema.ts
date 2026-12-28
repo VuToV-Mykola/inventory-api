@@ -22,6 +22,18 @@ export const telegramChats = sqliteTable("telegram_chats", {
 	chatId: integer("chat_id").notNull().unique(),
 });
 
+// Telegram може надіслати те саме повідомлення ще раз, наприклад після перезапуску
+export const handledTelegramUpdates = sqliteTable(
+	"handled_telegram_updates",
+	{
+		// Кожен бот має власні номери повідомлень
+		botId: integer("bot_id").notNull(),
+		updateId: integer("update_id").notNull(),
+		handledAt: integer("handled_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.botId, table.updateId] })],
+);
+
 export const contactTypes = ["email", "phone"] as const;
 export type ContactType = (typeof contactTypes)[number];
 
@@ -34,6 +46,8 @@ export const confirmationCodes = sqliteTable(
 		contact: text({ enum: contactTypes }).notNull(),
 		// Код підтверджує лише те значення, на яке його надіслано
 		contactValue: text("contact_value").notNull(),
+		// Акаунт Telegram, якому надіслано код. Лише для номера телефону
+		telegramUserId: integer("telegram_user_id"),
 		codeHash: text("code_hash").notNull(),
 		failedAttempts: integer("failed_attempts").notNull(),
 		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),

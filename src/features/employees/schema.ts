@@ -13,6 +13,9 @@ export const employees = sqliteTable("employees", {
 	// Порожній час означає, що контакт не підтверджено
 	emailConfirmedAt: integer("email_confirmed_at", { mode: "timestamp_ms" }),
 	phoneConfirmedAt: integer("phone_confirmed_at", { mode: "timestamp_ms" }),
+	// Акаунт Telegram, з яким підтверджено номер. Порожній, якщо номер підтвердили
+	// до появи цього поля
+	telegramUserId: integer("telegram_user_id"),
 	// Порожній час означає, що працівник активний
 	deactivatedAt: integer("deactivated_at", { mode: "timestamp_ms" }),
 });

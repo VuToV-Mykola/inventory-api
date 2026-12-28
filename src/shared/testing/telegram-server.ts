@@ -6,7 +6,10 @@ import { createTelegramBot } from "../telegram/telegram-bot.js";
 interface SentMessage {
 	chat_id: number;
 	text: string;
-	reply_markup?: { keyboard?: { request_contact?: boolean }[][] };
+	reply_markup?: {
+		keyboard?: { request_contact?: boolean }[][];
+		remove_keyboard?: boolean;
+	};
 }
 
 interface Refusal {
@@ -14,6 +17,7 @@ interface Refusal {
 	description: string;
 }
 
+const dayMs = 24 * 60 * 60 * 1000;
 export const botToken = "123456:telegram-secret";
 
 // Локальний HTTP-сервер замість Telegram. onMessage може відмовити в надсиланні
@@ -21,10 +25,11 @@ export async function startTelegramServer(
 	onMessage: (message: SentMessage) => Refusal | undefined = () => undefined,
 ) {
 	const messages: SentMessage[] = [];
-	let updates: { update_id: number; message: object }[] = [];
+	let updates: { update_id: number; message: object; receivedAt: number }[] =
+		[];
 	let nextUpdateId = 1;
 	let failedPolls = 0;
-	let waitingPoll: ServerResponse | undefined;
+	let waitingPoll: { res: ServerResponse; offset?: number } | undefined;
 	let waitingReply: ((message: SentMessage) => void) | undefined;
 
 	function send(res: ServerResponse, result: unknown) {
@@ -38,6 +43,20 @@ export async function startTelegramServer(
 		res.end(JSON.stringify({ ok: false, ...refusal }));
 	}
 
+	// offset опитування, яке вже чекає, діє і для повідомлень, що надійшли пізніше
+	function answerWaitingPoll() {
+		if (!waitingPoll) return;
+		// Telegram зберігає повідомлення не довше ніж 24 години
+		updates = updates.filter(
+			({ receivedAt }) => receivedAt > Date.now() - dayMs,
+		);
+		const { res, offset = 0 } = waitingPoll;
+		const visible = updates.filter(({ update_id }) => update_id >= offset);
+		if (visible.length === 0) return;
+		waitingPoll = undefined;
+		send(res, visible);
+	}
+
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) chunks.push(chunk);
@@ -49,10 +68,12 @@ export async function startTelegramServer(
 				refuse(res, { error_code: 500, description: "Internal" });
 				return;
 			}
-			// Як у Telegram: offset підтверджує всі попередні повідомлення
-			updates = updates.filter(({ update_id }) => update_id >= body.offset);
-			if (updates.length > 0) send(res, updates);
-			else waitingPoll = res;
+			// Як у Telegram: offset підтверджує всі попередні повідомлення,
+			// а без нього надходять усі непідтверджені
+			const { offset = 0 } = body;
+			updates = updates.filter(({ update_id }) => update_id >= offset);
+			waitingPoll = { res, offset };
+			answerWaitingPoll();
 			return;
 		}
 		if (req.url === `/bot${botToken}/sendMessage`) {
@@ -73,25 +94,38 @@ export async function startTelegramServer(
 	await once(server, "listening");
 	const { port } = server.address() as AddressInfo;
 
-	function receive(message: object) {
-		updates.push({ update_id: nextUpdateId, message });
-		nextUpdateId += 1;
-		if (waitingPoll) send(waitingPoll, updates);
+	function receive(message: object, updateId: number) {
+		updates.push({ update_id: updateId, message, receivedAt: Date.now() });
+		nextUpdateId = Math.max(nextUpdateId, updateId + 1);
+		answerWaitingPoll();
+	}
+
+	// Завершує поточне опитування без повідомлень, щоб одразу почалося наступне
+	function endPoll() {
+		if (waitingPoll) send(waitingPoll.res, []);
 		waitingPoll = undefined;
 	}
 
 	// Повертає відповідь бота на повідомлення людини з цим id
-	async function write(userId: number, content: object, chat = {}) {
+	async function write(
+		userId: number,
+		content: object,
+		chat = {},
+		updateId = nextUpdateId,
+	) {
 		const reply = new Promise<SentMessage>((resolve) => {
 			waitingReply = resolve;
 		});
-		receive({
-			message_id: nextUpdateId,
-			date: 0,
-			from: { id: userId, is_bot: false, first_name: "Test" },
-			chat: { id: userId, type: "private", ...chat },
-			...content,
-		});
+		receive(
+			{
+				message_id: updateId,
+				date: Math.floor(Date.now() / 1000),
+				from: { id: userId, is_bot: false, first_name: "Test" },
+				chat: { id: userId, type: "private", ...chat },
+				...content,
+			},
+			updateId,
+		);
 		return reply;
 	}
 
@@ -106,9 +140,9 @@ export async function startTelegramServer(
 		failNextPoll: () => {
 			failedPolls += 1;
 			// Поточний запит завершуємо, щоб наступний одразу отримав помилку
-			if (waitingPoll) send(waitingPoll, []);
-			waitingPoll = undefined;
+			endPoll();
 		},
+		endPoll,
 		bot: createTelegramBot(
 			{ token: botToken, username: "inventory_shop_bot" },
 			`http://127.0.0.1:${port}`,
@@ -125,5 +159,11 @@ export async function startTelegramServer(
 export function telegramCode(message: SentMessage | undefined) {
 	const code = message?.text.match(/code is (\d{6})\./)?.[1];
 	if (!code) throw new Error("The message has no code");
+	return code;
+}
+
+export function telegramResetCode(message: SentMessage | undefined) {
+	const code = message?.text.match(/reset code is (\S+)\. /)?.[1];
+	if (!code) throw new Error("The message has no reset code");
 	return code;
 }

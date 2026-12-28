@@ -1,10 +1,10 @@
 import { asc, count, eq, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import {
-	confirmedAtFields,
 	deleteConfirmationCode,
 	deleteConfirmationCodes,
 } from "../auth/confirmation-codes.js";
+import { confirmedAtFields } from "../auth/confirmed-contacts.js";
 import {
 	issueResetCode,
 	withdrawResetCodes,
@@ -241,6 +241,7 @@ export function changeEmployee(
 			deleteConfirmationCode(tx, id, contact);
 			withdrawResetCodes(tx, id, contact);
 		}
+		if (isChanged("phone")) values.telegramUserId = null;
 		// Разом із роллю адміністратор втрачає і видані ним коди
 		if (isChanged("role")) withdrawResetCodesIssuedBy(tx, id);
 		const corrected = tx

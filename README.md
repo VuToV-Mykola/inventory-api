@@ -72,7 +72,7 @@ In the code, a route whose write depends on a role takes its roles from `require
 
 ### Password reset
 
-An employee who forgot their password sets a new one with a reset code. No public endpoint starts a reset: an administrator issues the code. The employee needs no confirmed contact and chooses the new password themselves, so the administrator does not know it.
+An employee who forgot their password sets a new one with a reset code. No public endpoint starts a reset. An administrator issues the code, or an employee with a confirmed phone number asks the bot for it, see [Code in Telegram](#code-in-telegram). An employee who asks an administrator needs no confirmed contact and chooses the new password themselves, so the administrator does not know it.
 
 **Before issuing a code, the administrator must check who is asking, for example in person or in a call to a number that they already know. Whoever has the code can take over the employee's access, and the API cannot prove that the check was made.** Give the code only to the employee.
 
@@ -112,6 +112,20 @@ The command needs an interactive terminal. It asks for a username, email address
 
 The command works only for an active administrator. It ends all of their sessions and withdraws all of their reset codes, and the rest of the record stays the same. The server can keep running. The sign-in limit is not cleared, so after too many failed sign-ins wait 15 minutes or restart the server.
 
+#### Code in Telegram
+
+An employee with a confirmed phone number gets a code without an administrator:
+
+1. They send `/reset` to the bot in a private chat.
+2. Within 10 minutes they share their own number with the button of the bot.
+3. The bot sends a code of the same format, which also works once and for 15 minutes.
+
+The code goes only to an active employee, whatever their role, and only to the Telegram account with which they confirmed the number. Everyone else receives the same answer, which advises them to ask an administrator, so the bot does not show who works in the shop. A forwarded or someone else's contact, a group chat and a message older than 15 minutes give no code. Without `/reset` a shared number only links the chat for confirmation codes.
+
+A newer code from the bot replaces the earlier one, but not a code from an administrator. A changed phone number and a confirmation of the number with another Telegram account withdraw it too. An employee may ask 1 time per minute and 5 times in any 60 minutes, separately from the limits of confirmation codes. A code that Telegram refused counts, and it is not sent again: the employee sends `/reset` again. The counters and the 10 minutes are kept in memory, so after a restart the employee also sends `/reset` again.
+
+The log records an issued code with the id of the employee, and for a refusal or a failure only its category.
+
 ## Contact confirmation
 
 Access depends only on the session and the role, so employees can work without confirming their contacts. A [password reset](#password-reset) with a code from an administrator does not need it either.
@@ -124,6 +138,8 @@ Access depends only on the session and the role, so employees can work without c
 `:contact` is `email` or `phone`; any other value responds 404. The email code arrives by email, and the phone code arrives in Telegram.
 
 The first endpoint sends a code to the employee's own contact and waits until the service accepts the message. A confirmed contact responds 409. Without a configured service the response is 503, and when the service refuses the message or is unreachable it is 502. An employee may request 1 code per minute and 5 in any 60 minutes for each contact, then the endpoint responds 429 with the same headers as sign-in. Requests that end with 502 count, and those that end with 409 or 503 do not. The counters are kept in memory, so a restart clears them.
+
+A confirmed phone number responds 409 only while the Telegram account that shared it is the one that confirmed it. An employee with a new Telegram account shares the number from it and confirms the number again. So does an employee who confirmed the number before the API recorded Telegram accounts: until then `/reset` does not work for them. `phoneConfirmed` stays `true` meanwhile, and the earlier account keeps receiving reset codes until the new confirmation succeeds.
 
 A Telegram bot cannot write to a phone number first. Before the first phone code, the employee opens the bot and shares their number with its button. Until then the first endpoint responds 409, and the message contains the address of the bot. This response does not count towards the limits. The number shared in Telegram must be the one in the employee's record, so a changed phone number must be shared again.
 

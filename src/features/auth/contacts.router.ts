@@ -6,23 +6,30 @@ import type { SendEmail } from "../../shared/email/email-sender.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import type { TelegramBot } from "../../shared/telegram/telegram-bot.js";
 import { toEmployeeResponse } from "../employees/employees.js";
+import type { Employee } from "../employees/schema.js";
 import { limitCodeRequests } from "./code-request-limits.js";
 import {
 	codeLifetimeMinutes,
 	confirmContact,
 	createConfirmationCode,
-	isConfirmed,
 } from "./confirmation-codes.js";
+import { isConfirmed } from "./confirmed-contacts.js";
 import { type ContactType, contactTypes } from "./schema.js";
 import { sendingFailure } from "./sending-failure.js";
 import { findTelegramChat } from "./telegram-chats.js";
 
 const confirmationSchema = z.object({ code: z.string("Required") });
 
+interface Recipient {
+	contactValue: string;
+	// Є лише для номера телефону
+	telegramUserId: number | null;
+}
+
 interface CodeSender {
 	// Що працівник має зробити, перш ніж йому можна буде надіслати код
 	missingStep?: (contactValue: string) => string | undefined;
-	send: (contactValue: string, code: string) => Promise<void>;
+	send: (recipient: Recipient, code: string) => Promise<void>;
 }
 
 function codeText(code: string) {
@@ -31,9 +38,9 @@ function codeText(code: string) {
 
 function emailCodeSender(sendEmail: SendEmail): CodeSender {
 	return {
-		send: (to, code) =>
+		send: ({ contactValue }, code) =>
 			sendEmail({
-				to,
+				to: contactValue,
 				subject: "Your confirmation code",
 				text: `${codeText(code)} If you did not request it, ignore this email.`,
 			}),
@@ -46,11 +53,10 @@ function telegramCodeSender(db: Database, bot: TelegramBot): CodeSender {
 			findTelegramChat(db, phone) === undefined
 				? `Open ${bot.link} and share your phone number first`
 				: undefined,
-		send: async (phone, code) => {
-			const chatId = findTelegramChat(db, phone);
-			// Адміністратор міг змінити номер після перевірки missingStep
-			if (chatId === undefined) throw new Error("The phone has no chat");
-			await bot.sendMessage(chatId, codeText(code));
+		send: async ({ telegramUserId }, code) => {
+			if (telegramUserId === null) throw new Error("The phone has no chat");
+			// У приватному чаті його id збігається з id людини
+			await bot.sendMessage(telegramUserId, codeText(code));
 		},
 	};
 }
@@ -63,6 +69,16 @@ function requestedContact(value: unknown): ContactType {
 	const contact = contactTypes.find((known) => known === value);
 	if (!contact) throw new HttpError(404, "Not found");
 	return contact;
+}
+
+// Номер можна підтвердити ще раз, коли ним поділився інший акаунт Telegram:
+// коди скидання отримує лише той, з яким номер підтверджено
+function needsNoCode(db: Database, employee: Employee, contact: ContactType) {
+	if (!isConfirmed(employee, contact)) return false;
+	return (
+		contact !== "phone" ||
+		findTelegramChat(db, employee.phone) === employee.telegramUserId
+	);
 }
 
 interface ContactsDependencies {
@@ -88,7 +104,7 @@ export function createContactsRouter({
 	const requireSendable: RequestHandler = (req, res, next) => {
 		const contact = requestedContact(req.params.contact);
 		const { employee } = res.locals;
-		if (isConfirmed(employee, contact)) {
+		if (needsNoCode(db, employee, contact)) {
 			throw new HttpError(409, "This contact is already confirmed");
 		}
 		const sender = senders[contact];
@@ -111,10 +127,16 @@ export function createContactsRouter({
 				sessionToken: res.locals.sessionToken,
 				contact,
 			});
-			if (!created.ok) throw new HttpError(401, "Unauthorized");
+			if (!created.ok) {
+				if (created.reason === "session ended") {
+					throw new HttpError(401, "Unauthorized");
+				}
+				// Після перевірки requireSendable номер змінили або його чат зник
+				throw new HttpError(409, "Share your phone number with the bot first");
+			}
 
 			try {
-				await sender.send(created.contactValue, created.code);
+				await sender.send(created, created.code);
 			} catch (error) {
 				// Код лишається: інколи повідомлення доходить, хоча сервіс повідомив про помилку
 				logger.error(

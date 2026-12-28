@@ -9,6 +9,8 @@ const updateSchema = z.object({
 	update_id: z.number(),
 	message: z.unknown().optional(),
 });
+export type TelegramUpdate = z.output<typeof updateSchema>;
+
 // Зайвих полів не описуємо: Telegram додає нові, і вони не мають зупиняти бота
 const responseSchema = z.union([
 	z.object({ ok: z.literal(true), result: z.unknown() }),
@@ -66,6 +68,9 @@ export function createTelegramBot(
 	}
 
 	return {
+		// Перша частина токена. Сам токен не можна зберігати в базі
+		id: Number(token.split(":")[0]),
+		username,
 		link: `https://t.me/${username}`,
 		sendMessage: async (chatId: number, text: string, replyMarkup?: object) => {
 			await call(
@@ -74,8 +79,9 @@ export function createTelegramBot(
 				AbortSignal.timeout(timeoutMs),
 			);
 		},
-		// Чекає нових повідомлень. offset підтверджує всі попередні
-		getUpdates: async (offset: number, stopped: AbortSignal) => {
+		// Чекає нових повідомлень. offset підтверджує всі попередні,
+		// а без нього надходять усі непідтверджені
+		getUpdates: async (offset: number | undefined, stopped: AbortSignal) => {
 			const result = await call(
 				"getUpdates",
 				{ offset, timeout: pollSeconds, allowed_updates: ["message"] },
