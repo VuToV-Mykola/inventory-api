@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../../app.js";
 import type { DatabaseConnection } from "../../shared/db/database.js";
 import { startContactServices } from "../../shared/testing/contact-services.js";
-import { resetToken } from "../../shared/testing/mail-server.js";
 import {
 	administrator,
 	createTestDatabase,
@@ -12,6 +11,7 @@ import {
 	sessionCookie,
 	silentLogger,
 } from "../../shared/testing/test-app.js";
+import { issueResetCode } from "../auth/password-resets.js";
 
 let connection: DatabaseConnection;
 let services: Awaited<ReturnType<typeof startContactServices>>;
@@ -48,7 +48,6 @@ beforeEach(async () => {
 	app = createApp({
 		db: connection.db,
 		logger: silentLogger,
-		passwordResetUrl: "https://inventory.example.com/reset",
 		...services.senders,
 	});
 	administratorCookie = await signIn("olena-koval");
@@ -60,6 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.useRealTimers();
 	await services.close();
 	connection.close();
 });
@@ -289,8 +289,8 @@ test("replaces the username at once and keeps the sessions", async () => {
 	expect(newPetro.body.id).toBe(3);
 });
 
-// Код можна запросити лише для непідтвердженого контакту, а посилання лише для
-// підтвердженого, тому код належить Марії, а посилання Петрові
+// Код підтвердження можна запросити лише для непідтвердженого контакту, а код
+// скидання діє лише для підтвердженого, тому перший належить Марії, а другий Петрові
 async function requestMariaCode(contact: "email" | "phone") {
 	await register(maria);
 	const cookie = await signIn("maria");
@@ -302,18 +302,14 @@ async function requestMariaCode(contact: "email" | "phone") {
 			.send({ code });
 }
 
-async function requestPetroReset() {
-	const requested = await request(app)
-		.post("/auth/password-reset/request")
-		.send({ email: petro.email });
-	expect(requested.status).toBe(202);
-	// Відповідь не чекає на лист, тому на нього чекає тест
-	await vi.waitFor(() => expect(services.emails).toHaveLength(1), 5000);
-	const token = resetToken(services.emails[0]);
+// Код на контакт ще не можна запросити через API, тому тест видає його сам
+function issueContactCode(employeeId: number, contact: "email" | "phone") {
+	const { code } = issueResetCode(connection.db, { employeeId, way: contact });
 	return () =>
 		request(app)
 			.post("/auth/password-reset/confirm")
-			.send({ token, newPassword: "a brand new passphrase" });
+			.set("Authorization", `Bearer ${code}`)
+			.send({ newPassword: "a brand new passphrase" });
 }
 
 test.each([
@@ -331,14 +327,35 @@ test.each([
 	},
 );
 
-test("a changed email deletes the reset link, even when the old one returns", async () => {
-	const reset = await requestPetroReset();
+test.each([
+	["email", "phone", "new@example.com", "confirmEmail"],
+	["phone", "email", "+380509998877", "confirmPhone"],
+] as const)(
+	"a changed %s withdraws its reset code, but not the one of the %s",
+	async (contact, other, value, confirm) => {
+		const reset = issueContactCode(petro.id, contact);
+		const otherReset = issueContactCode(petro.id, other);
 
-	await correct(2, { email: "new@example.com" });
-	await correct(2, { email: petro.email });
+		await correct(2, { [contact]: value });
+		await correct(2, { [contact]: petro[contact] });
+		// Новий код підтвердження можна запросити через хвилину
+		vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+		// Навіть знову підтверджений контакт не повертає старий код
+		await services[confirm](app, petroCookie);
 
-	expect((await reset()).status).toBe(400);
-});
+		expect((await reset()).status).toBe(401);
+		expect((await otherReset()).status).toBe(204);
+	},
+);
+
+test.each(["email", "phone"] as const)(
+	"a reset code for an unconfirmed %s does not work",
+	async (contact) => {
+		await register(maria);
+
+		expect((await issueContactCode(3, contact)()).status).toBe(401);
+	},
+);
 
 test("other changes and an equal email keep the code", async () => {
 	const confirm = await requestMariaCode("email");
@@ -355,8 +372,8 @@ test("other changes and an equal email keep the code", async () => {
 	expect((await confirm()).status).toBe(200);
 });
 
-test("other changes and an equal email keep the reset link", async () => {
-	const reset = await requestPetroReset();
+test("other changes and an equal email keep the reset code", async () => {
+	const reset = issueContactCode(petro.id, "email");
 
 	const response = await correct(2, {
 		firstName: "Pavlo",

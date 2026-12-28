@@ -18,7 +18,6 @@ const app = createApp({
 	cookieSecure: config.cookieSecure,
 	trustProxy: config.trustProxy,
 	sendEmail: config.smtp && createEmailSender(config.smtp),
-	passwordResetUrl: config.passwordResetUrl,
 	telegramBot,
 });
 let stopPolling = async () => {};

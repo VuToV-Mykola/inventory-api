@@ -74,9 +74,3 @@ export function emailCode(email: ReceivedEmail | undefined) {
 	if (!code) throw new Error("The email has no code");
 	return code;
 }
-
-export function resetToken(email: ReceivedEmail | undefined) {
-	const token = email?.text.match(/[?&]token=([\w-]+)/)?.[1];
-	if (!token) throw new Error("The email has no reset link");
-	return token;
-}

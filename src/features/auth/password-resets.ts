@@ -1,94 +1,147 @@
-import { and, eq, gt } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { Database } from "../../shared/db/database.js";
 import { hashPassword } from "../employees/password.js";
 import { employees } from "../employees/schema.js";
 import { isConfirmed } from "./confirmation-codes.js";
-import { passwordResets } from "./schema.js";
-import { createToken, endAllSessions, hashToken } from "./sessions.js";
+import { type ContactType, resetCodes } from "./schema.js";
+import { endAllSessions, hashToken } from "./sessions.js";
 
-export const resetLifetimeHours = 1;
+const codeLifetimeMs = 15 * 60 * 1000;
 
-// email уже нормалізовано: так він зберігається в базі
-export function createPasswordReset(db: Database, email: string) {
-	return db.transaction(
-		(tx) => {
-			const employee = tx
-				.select()
-				.from(employees)
-				.where(eq(employees.email, email))
-				.get();
-			const refuse = (reason: string) =>
-				({ ok: false, employeeId: employee?.id, reason }) as const;
-			if (!employee) return refuse("unknown email");
-			if (employee.deactivatedAt) return refuse("employee is deactivated");
-			// Адресу могли записати з помилкою, тоді лист отримала б стороння людина
-			if (!isConfirmed(employee, "email")) {
-				return refuse("email is not confirmed");
-			}
+// Crockford Base32: без I, L, O та U, які легко сплутати, коли код диктують
+const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const codePattern = new RegExp(`^[${alphabet}]{16}$`);
 
-			const token = createToken();
-			const values = {
-				tokenHash: hashToken(token),
-				expiresAt: new Date(Date.now() + resetLifetimeHours * 60 * 60 * 1000),
-			};
-			tx.insert(passwordResets)
-				.values({ employeeId: employee.id, ...values })
-				.onConflictDoUpdate({ target: passwordResets.employeeId, set: values })
-				.run();
-			return { ok: true, employeeId: employee.id, token } as const;
-		},
-		// Блокує запис від початку, а не після читання працівника
-		{ behavior: "immediate" },
-	);
+function createCode() {
+	// 256 ділиться на 32 без остачі, тому всі символи однаково ймовірні
+	const symbols = Array.from(randomBytes(16), (byte) => alphabet[byte % 32]);
+	return symbols.join("").replace(/.{4}(?=.)/g, "$&-");
 }
 
-function findPasswordReset(db: Pick<Database, "select">, token: string) {
-	return db
-		.select()
-		.from(passwordResets)
+function normalizeCode(code: string) {
+	return code.replaceAll("-", "").toUpperCase();
+}
+
+type ResetCodeSource =
+	{ way: ContactType } | { way: "administrator"; administratorId: number };
+
+// Замінює код того самого способу. Приймає транзакцію викликача: він у ній перевіряє,
+// що працівник активний, а для контакту ще й те, що контакт підтверджено
+export function issueResetCode(
+	db: Pick<Database, "insert">,
+	{ employeeId, ...source }: { employeeId: number } & ResetCodeSource,
+) {
+	const code = createCode();
+	const values = {
+		codeHash: hashToken(normalizeCode(code)),
+		expiresAt: new Date(Date.now() + codeLifetimeMs),
+		administratorId:
+			source.way === "administrator" ? source.administratorId : null,
+	};
+	db.insert(resetCodes)
+		.values({ employeeId, way: source.way, ...values })
+		.onConflictDoUpdate({
+			target: [resetCodes.employeeId, resetCodes.way],
+			set: values,
+		})
+		.run();
+	return { code, expiresAt: values.expiresAt };
+}
+
+// Повертає лише код, яким зараз можна скористатися
+export function findResetCode(db: Pick<Database, "select">, code: string) {
+	const normalized = normalizeCode(code);
+	if (!codePattern.test(normalized)) return undefined;
+
+	const administrators = alias(employees, "administrators");
+	const found = db
+		.select({
+			resetCode: resetCodes,
+			employee: employees,
+			administrator: administrators,
+		})
+		.from(resetCodes)
+		.innerJoin(employees, eq(resetCodes.employeeId, employees.id))
+		.leftJoin(administrators, eq(resetCodes.administratorId, administrators.id))
 		.where(
 			and(
-				eq(passwordResets.tokenHash, hashToken(token)),
-				gt(passwordResets.expiresAt, new Date()),
+				eq(resetCodes.codeHash, hashToken(normalized)),
+				gt(resetCodes.expiresAt, new Date()),
+				isNull(employees.deactivatedAt),
 			),
 		)
 		.get();
+	if (!found) return undefined;
+
+	const { resetCode, employee, administrator } = found;
+	const { way } = resetCode;
+	const isAllowed =
+		way === "administrator"
+			? administrator?.role === "administrator" && !administrator.deactivatedAt
+			: isConfirmed(employee, way);
+	return isAllowed ? resetCode : undefined;
 }
 
-// Повертає false, якщо токен недійсний, використаний або прострочений
+// Викликати лише після findResetCode: інакше будь-хто змушував би сервер хешувати паролі.
+// Повертає використаний код або undefined, якщо він уже не діє
 export async function resetPassword(
 	db: Database,
-	{ token, newPassword }: { token: string; newPassword: string },
+	{ code, newPassword }: { code: string; newPassword: string },
 ) {
-	// Маршрут публічний: без цієї перевірки будь-хто змушував би сервер хешувати паролі
-	if (!findPasswordReset(db, token)) return false;
 	const passwordHash = await hashPassword(newPassword);
 
 	return db.transaction(
 		(tx) => {
-			// Хешування асинхронне: за цей час токен могли використати або видалити
-			const reset = findPasswordReset(tx, token);
-			if (!reset) return false;
-
-			const { employeeId } = reset;
-			tx.update(employees)
-				.set({ passwordHash })
-				.where(eq(employees.id, employeeId))
-				.run();
-			deletePasswordReset(tx, employeeId);
-			endAllSessions(tx, employeeId);
-			return true;
+			// Хешування асинхронне: за цей час код могли використати або відкликати
+			const resetCode = findResetCode(tx, code);
+			if (!resetCode) return undefined;
+			replacePassword(tx, { employeeId: resetCode.employeeId, passwordHash });
+			return resetCode;
 		},
+		// Блокує запис від початку, а не після читання коду
 		{ behavior: "immediate" },
 	);
 }
 
-// Приймає транзакцію: посилання має зникати разом зі зміною, після якої воно не діє
-export function deletePasswordReset(
+// Приймає транзакцію: новий пароль, відкликання кодів і кінець сесій мають статися разом
+export function replacePassword(
+	db: Pick<Database, "update" | "delete">,
+	{ employeeId, passwordHash }: { employeeId: number; passwordHash: string },
+) {
+	db.update(employees)
+		.set({ passwordHash })
+		.where(eq(employees.id, employeeId))
+		.run();
+	withdrawResetCodes(db, employeeId);
+	endAllSessions(db, employeeId);
+}
+
+// Приймає транзакцію: коди мають зникати разом зі зміною, після якої вони не діють.
+// Без way відкликає коди всіх способів
+export function withdrawResetCodes(
 	db: Pick<Database, "delete">,
 	employeeId: number,
+	way?: ResetCodeSource["way"],
 ) {
-	db.delete(passwordResets)
-		.where(eq(passwordResets.employeeId, employeeId))
+	db.delete(resetCodes)
+		.where(
+			and(
+				eq(resetCodes.employeeId, employeeId),
+				way && eq(resetCodes.way, way),
+			),
+		)
+		.run();
+}
+
+// Для адміністратора, який втрачає доступ або роль: видані ним коди не мають
+// запрацювати знову, коли доступ чи роль повернуться
+export function withdrawResetCodesIssuedBy(
+	db: Pick<Database, "delete">,
+	administratorId: number,
+) {
+	db.delete(resetCodes)
+		.where(eq(resetCodes.administratorId, administratorId))
 		.run();
 }

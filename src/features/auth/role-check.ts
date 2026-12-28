@@ -1,6 +1,7 @@
-import { json, type RequestHandler } from "express";
+import type { RequestHandler } from "express";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError } from "../../shared/http/errors.js";
+import { jsonAfterCheck } from "../../shared/http/request-rules.js";
 import type { Employee } from "../employees/schema.js";
 import { findSessionEmployee } from "./sessions.js";
 
@@ -49,22 +50,11 @@ function requireAuthor(db: Pick<Database, "select">, author: Author) {
 	return employee;
 }
 
-// Замінює json() після requireRole. Поки надходило тіло, автор міг втратити доступ:
-// тоді 401 або 403 має бути раніше за всі інші помилки, навіть за помилку самого парсера
+// Замінює json() після requireRole. Поки надходило тіло, автор міг втратити доступ
 export function jsonFromAuthor(db: Database): RequestHandler {
-	const parse = json();
-	return (req, res, next) => {
-		parse(req, res, (parsingError?: unknown) => {
-			try {
-				requireAuthor(db, res.locals.author);
-			} catch (refusal) {
-				// Парсер викликає цю функцію асинхронно, тому Express не спіймав би помилку сам
-				next(refusal);
-				return;
-			}
-			next(parsingError);
-		});
-	};
+	return jsonAfterCheck((_req, res) => {
+		requireAuthor(db, res.locals.author);
+	});
 }
 
 // Через цю функцію проходить кожен запис, який залежить від ролі.

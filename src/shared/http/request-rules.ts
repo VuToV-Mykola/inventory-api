@@ -1,3 +1,9 @@
+import {
+	json,
+	type Request,
+	type RequestHandler,
+	type Response,
+} from "express";
 import { z } from "zod";
 import type { HttpError } from "./errors.js";
 
@@ -25,4 +31,24 @@ export function parseId(value: unknown, notFound: () => HttpError) {
 	const id = idSchema.safeParse(value);
 	if (!id.success) throw notFound();
 	return id.data;
+}
+
+// json(), після якого check виконується знову: поки надходило тіло, доступ міг зникнути.
+// Відмова check має бути раніше за всі інші помилки, навіть за помилку самого парсера
+export function jsonAfterCheck(
+	check: (req: Request, res: Response) => void,
+): RequestHandler {
+	const parse = json();
+	return (req, res, next) => {
+		parse(req, res, (parsingError?: unknown) => {
+			try {
+				check(req, res);
+			} catch (refusal) {
+				// Парсер викликає цю функцію асинхронно, тому Express не спіймав би помилку сам
+				next(refusal);
+				return;
+			}
+			next(parsingError);
+		});
+	};
 }
