@@ -1,6 +1,6 @@
 # API documentation with Swagger UI
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 
