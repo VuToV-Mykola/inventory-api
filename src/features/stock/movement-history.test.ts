@@ -140,6 +140,27 @@ test("keeps the author without contacts after their deactivation", async () => {
 	});
 });
 
+test("shows an administrator as the author of their correction", async () => {
+	const receipt = await receive(cups, 5);
+	const correction = await shop.post(
+		`/products/${cups}/issues`,
+		administratorCookie,
+		{ quantity: 2 },
+	);
+
+	const response = await history(cups);
+
+	expect(response.body.movements).toEqual([correction, receipt]);
+	expect(
+		response.body.movements.map(
+			({ employee }: { employee: object }) => employee,
+		),
+	).toEqual([
+		{ id: 1, firstName: "Olena", lastName: "Koval" },
+		{ id: 2, firstName: "Petro", lastName: "Bondar" },
+	]);
+});
+
 test("is available to every role", async () => {
 	await receive(cups, 1);
 	const managerCookie = await shop.register("maria", "manager");

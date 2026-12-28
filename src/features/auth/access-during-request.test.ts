@@ -150,10 +150,11 @@ const petro = {
 	password: "correct horse battery",
 };
 
-// Ролі Марії: з першою дія дозволена, з другою вже ні
+// Ролі Марії: з першою дія дозволена, з другою вже ні.
+// Рухи записує кожна роль, тому другої ролі для них немає
 const employeeWrite = ["administrator", "manager"] as const;
 const productWrite = ["manager", "worker"] as const;
-const movementWrite = ["manager", "administrator"] as const;
+const movementWrite = ["manager", undefined] as const;
 
 describe("a change while the body arrives comes before every other error", () => {
 	describe.each([
@@ -210,6 +211,8 @@ describe("a change while the body arrives comes before every other error", () =>
 			expect(response).toEqual(unauthorized);
 			expect(await shopState()).toEqual(before);
 		});
+
+		if (!refused) return;
 
 		test("403 for a changed role", async () => {
 			const before = await shopState();
@@ -364,6 +367,8 @@ describe("a change just before the write", () => {
 			expect(await shopState()).toEqual(before);
 		});
 
+		if (!refused) return;
+
 		test("403 for a changed role", async () => {
 			const before = await shopState();
 			shop.changeBeforeTransaction(() => shop.setRole(mariaId, refused));
@@ -376,24 +381,37 @@ describe("a change just before the write", () => {
 	});
 
 	test.each([
-		["the same movement", receipt],
-		["a different movement", { quantity: 1 }],
-	])("refuses a used key with %s", async (_name, movement) => {
-		const path = `/products/${cups}/receipts`;
+		["the same movement", receipt, 200],
+		["a different movement", { quantity: 1 }, 409],
+	])(
+		"answers a used key with %s as usual for a new administrator, but not without a session",
+		async (_name, movement, status) => {
+			const path = `/products/${cups}/receipts`;
+			const before = await shopState();
 
-		shop.changeBeforeTransaction(() => shop.setRole(mariaId, "administrator"));
-		expect(await send("POST", path, movement)).toEqual(wrongRole);
+			shop.changeBeforeTransaction(() =>
+				shop.setRole(mariaId, "administrator"),
+			);
+			expect((await send("POST", path, movement)).status).toBe(status);
 
-		shop.setRole(mariaId, "manager");
-		shop.changeBeforeTransaction(() => endAllSessions(shop.db, mariaId));
-		expect(await send("POST", path, movement)).toEqual(unauthorized);
-	});
+			shop.changeBeforeTransaction(() => endAllSessions(shop.db, mariaId));
+			expect(await send("POST", path, movement)).toEqual(unauthorized);
+			expect(await shopState()).toEqual(before);
+		},
+	);
 });
 
 describe("a new role that still allows the action", () => {
 	test.each([
 		["manager", "administrator", "/products", { name: "Мед", unit: "piece" }],
 		["manager", "worker", `/products/${sugar}/receipts`, { quantity: 1 }],
+		[
+			"manager",
+			"administrator",
+			`/products/${sugar}/receipts`,
+			{ quantity: 1 },
+		],
+		["manager", "administrator", `/products/${cups}/issues`, { quantity: 1 }],
 	] as const)(
 		"does not refuse the request: from %s to %s, %s",
 		async (from, to, path, body) => {

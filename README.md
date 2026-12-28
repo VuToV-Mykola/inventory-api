@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data, change their roles and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data, change their roles and control their access. Administrators and managers add, correct, archive and restore products, administrators, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -162,11 +162,11 @@ Archive a product that the shop no longer trades in. Only a product with a stock
 
 ## Movements
 
-| Endpoint                      | Access          | Success                             |
-| ----------------------------- | --------------- | ----------------------------------- |
-| `POST /products/:id/receipts` | manager, worker | 201, new movement; 200 for a repeat |
-| `POST /products/:id/issues`   | manager, worker | 201, new movement; 200 for a repeat |
-| `GET /products/:id/movements` | all roles       | 200, one page of movements          |
+| Endpoint                      | Access                         | Success                             |
+| ----------------------------- | ------------------------------ | ----------------------------------- |
+| `POST /products/:id/receipts` | administrator, manager, worker | 201, new movement; 200 for a repeat |
+| `POST /products/:id/issues`   | administrator, manager, worker | 201, new movement; 200 for a repeat |
+| `GET /products/:id/movements` | all roles                      | 200, one page of movements          |
 
 A receipt brings a quantity of a product into stock, and an issue takes it out for any reason. A mistake is corrected with an opposite movement. A movement has `id`, `type` (`receipt` or `issue`), `quantity`, `comment`, `createdAt` (ISO 8601, UTC) and `employee`, its author, with only `id`, `firstName` and `lastName`. The server sets the time and takes the author from the session; values for them in the request have no effect.
 

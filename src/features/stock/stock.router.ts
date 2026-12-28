@@ -156,7 +156,7 @@ export function createStockRouter(db: Database) {
 	] as const) {
 		router.post(
 			`/products/:id/${path}`,
-			requireRole("manager", "worker"),
+			requireRole("administrator", "manager", "worker"),
 			parseBody,
 			(req, res) => {
 				const productId = parseId(req.params.id, productNotFound);

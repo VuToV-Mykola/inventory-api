@@ -132,7 +132,7 @@ test.each([
 	["administrator", "deactivate an employee", 200],
 	["administrator", "activate an employee", 200],
 	["administrator", "add a product", 201],
-	["administrator", "record a receipt", 403],
+	["administrator", "record a receipt", 201],
 	["manager", "list employees", 200],
 	["manager", "register an employee", 403],
 	["manager", "correct an employee", 403],

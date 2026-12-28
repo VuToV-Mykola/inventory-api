@@ -8,6 +8,7 @@ let app: typeof shop.app;
 let administratorCookie: string;
 let workerCookie: string;
 
+const olena = { id: 1, firstName: "Olena", lastName: "Koval" };
 const petro = { id: 2, firstName: "Petro", lastName: "Bondar" };
 
 // Товари з beforeEach
@@ -64,6 +65,14 @@ async function stockOf(product: number) {
 		.set("Cookie", administratorCookie);
 	expect(response.status).toBe(200);
 	return response.body.stock;
+}
+
+async function movementCount(product: number) {
+	const response = await request(app)
+		.get(`/products/${product}/movements`)
+		.set("Cookie", administratorCookie);
+	expect(response.status).toBe(200);
+	return response.body.total;
 }
 
 describe("receipt", () => {
@@ -216,18 +225,17 @@ describe("receipt", () => {
 		});
 	});
 
-	test("is refused for an administrator", async () => {
+	test("is allowed for an administrator", async () => {
 		const response = await receive(
 			cups,
-			{ quantity: 1 },
+			{ quantity: 2 },
 			{ cookie: administratorCookie },
 		);
 
-		expect(response.status).toBe(403);
-		expect(response.body).toEqual({
-			error: { message: "Your role does not allow this action" },
-		});
-		expect(await stockOf(cups)).toBe(0);
+		expect(response.status).toBe(201);
+		expect(response.body).toMatchObject({ type: "receipt", quantity: 2 });
+		expect(response.body.employee).toEqual(olena);
+		expect(await stockOf(cups)).toBe(2);
 	});
 
 	test("needs a session", async () => {
@@ -315,6 +323,26 @@ describe("repeated request", () => {
 		expect(repeat.body).toEqual(first.body);
 		expect(await stockOf(sugar)).toBe(1.005);
 	});
+
+	test.each([
+		["receipts", 5],
+		["issues", 1],
+	] as const)(
+		"records one movement of an administrator: %s",
+		async (path, stock) => {
+			const sender = { key: randomUUID(), cookie: administratorCookie };
+			await receive(cups, { quantity: 3 });
+			const first = await record(path, cups, { quantity: 2 }, sender);
+
+			const repeat = await record(path, cups, { quantity: 2 }, sender);
+
+			expect(first.status).toBe(201);
+			expect(repeat.status).toBe(200);
+			expect(repeat.body).toEqual(first.body);
+			expect(await stockOf(cups)).toBe(stock);
+			expect(await movementCount(cups)).toBe(2);
+		},
+	);
 
 	test.each([
 		["product", sugar, { quantity: 2, comment: "Rynok" }],
@@ -575,18 +603,47 @@ describe("issue", () => {
 		expect(response.body.employee.id).toBe(3);
 	});
 
-	test("is refused for an administrator and without a session", async () => {
-		await receive(cups, { quantity: 1 });
+	test("is allowed for an administrator", async () => {
+		await receive(cups, { quantity: 3 });
 
-		const byAdministrator = await issue(
+		const response = await issue(
 			cups,
-			{ quantity: 1 },
+			{ quantity: 2 },
 			{ cookie: administratorCookie },
 		);
-		const anonymous = await issue(cups, { quantity: 1 }, { cookie: "" });
 
-		expect(byAdministrator.status).toBe(403);
-		expect(anonymous.status).toBe(401);
+		expect(response.status).toBe(201);
+		expect(response.body).toMatchObject({ type: "issue", quantity: 2 });
+		expect(response.body.employee).toEqual(olena);
+		expect(await stockOf(cups)).toBe(1);
+	});
+
+	test("larger than the stock level is refused for an administrator", async () => {
+		await receive(cups, { quantity: 3 });
+
+		const response = await issue(
+			cups,
+			{ quantity: 4 },
+			{ cookie: administratorCookie },
+		);
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual({
+			error: {
+				message: "Not enough in stock",
+				fields: { quantity: "Only 3 available" },
+			},
+		});
+		expect(await stockOf(cups)).toBe(3);
+		expect(await movementCount(cups)).toBe(1);
+	});
+
+	test("needs a session", async () => {
+		await receive(cups, { quantity: 1 });
+
+		const response = await issue(cups, { quantity: 1 }, { cookie: "" });
+
+		expect(response.status).toBe(401);
 		expect(await stockOf(cups)).toBe(1);
 	});
 

@@ -11,7 +11,7 @@ A person whom the shop has on record as working, or having worked, for it. Every
 _Avoid_: User, account, member
 
 **Administrator**:
-An employee who registers other employees, corrects their data, changes their roles, controls their access and keeps the list of products. Only an administrator does this work with employees. An administrator does not record movements.
+An employee who registers other employees, corrects their data, changes their roles and controls their access. Only an administrator does this work with employees. An administrator also keeps the list of products and records movements.
 _Avoid_: Admin user, superuser, owner
 
 **Manager**:
