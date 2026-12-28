@@ -1,6 +1,6 @@
 # Tests of the shared request rules
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 

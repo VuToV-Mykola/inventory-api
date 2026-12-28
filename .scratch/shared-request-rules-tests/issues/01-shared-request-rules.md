@@ -4,14 +4,14 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Without parameters, `page` is 1 and `limit` is 20.
-- [ ] The smallest and largest accepted values of `page`, `limit` and `id` become numbers.
-- [ ] Zero, negative, fractional, empty and text values, `1e2`, `0x10`, a leading zero and values above the maximum are refused for `page`, `limit` and `id`.
-- [ ] A refusal names each invalid parameter with its message, also when both are invalid.
-- [ ] An invalid or missing `id` gives the "not found" error that the caller supplied.
-- [ ] The test fails when a rule is broken temporarily.
-- [ ] The shared rules and the existing tests have not changed.
-- [ ] The commit message is `test: cover the shared request rules (01-shared-request-rules)`.
-- [ ] Lint, type check, tests and build pass.
+- [x] Without parameters, `page` is 1 and `limit` is 20.
+- [x] The smallest and largest accepted values of `page`, `limit` and `id` become numbers.
+- [x] Zero, negative, fractional, empty and text values, `1e2`, `0x10`, a leading zero and values above the maximum are refused for `page`, `limit` and `id`.
+- [x] A refusal names each invalid parameter with its message, also when both are invalid.
+- [x] An invalid or missing `id` gives the "not found" error that the caller supplied.
+- [x] The test fails when a rule is broken temporarily.
+- [x] The shared rules and the existing tests have not changed.
+- [x] The commit message is `test: cover the shared request rules (01-shared-request-rules)`.
+- [x] Lint, type check, tests and build pass.
