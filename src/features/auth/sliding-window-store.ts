@@ -1,21 +1,19 @@
 import type { Store } from "express-rate-limit";
 
+export interface WindowOptions {
+	windowMs: number;
+	limit: number;
+}
+
 // Вбудований лічильник express-rate-limit починає новий відлік через windowMs після
 // першого запиту, тому на межі двох відліків пропускає майже подвійний ліміт.
 // Тут рахуються запити за останні windowMs до поточного моменту
-export function createSlidingWindowStore({
-	windowMs,
-	limit,
-}: {
-	windowMs: number;
-	limit: number;
-}): Store {
+export function createSlidingWindow({ windowMs, limit }: WindowOptions) {
 	// Час кожного прийнятого запиту, від найдавнішого. Не більше limit на ключ
 	const accepted = new Map<string, number[]>();
 
 	return {
-		localKeys: true,
-		increment: (key) => {
+		count: (key: string) => {
 			const now = Date.now();
 			const recent = (accepted.get(key) ?? []).filter(
 				(time) => time + windowMs > now,
@@ -30,11 +28,22 @@ export function createSlidingWindowStore({
 				resetTime: new Date((recent[0] ?? now) + windowMs),
 			};
 		},
-		decrement: (key) => {
+		undo: (key: string) => {
 			accepted.get(key)?.pop();
 		},
-		resetKey: (key) => {
+		reset: (key: string) => {
 			accepted.delete(key);
 		},
+	};
+}
+
+export function createSlidingWindowStore(options: WindowOptions): Store {
+	const window = createSlidingWindow(options);
+
+	return {
+		localKeys: true,
+		increment: window.count,
+		decrement: window.undo,
+		resetKey: window.reset,
 	};
 }
