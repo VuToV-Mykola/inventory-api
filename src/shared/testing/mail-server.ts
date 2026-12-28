@@ -1,6 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { SMTPServer, type SMTPServerOptions } from "smtp-server";
 import { createEmailSender } from "../email/email-sender.js";
+import { readResetCode } from "./reset-code.js";
 
 interface ReceivedEmail {
 	from: string | undefined;
@@ -76,7 +77,5 @@ export function emailCode(email: ReceivedEmail | undefined) {
 }
 
 export function emailResetCode(email: ReceivedEmail | undefined) {
-	const code = email?.text.match(/reset code is (\S+)\. /)?.[1];
-	if (!code) throw new Error("The email has no reset code");
-	return code;
+	return readResetCode(email?.text);
 }

@@ -13,6 +13,7 @@ import {
 	emailResetCode,
 	startMailServer,
 } from "../../shared/testing/mail-server.js";
+import { readResetCode } from "../../shared/testing/reset-code.js";
 import { startStockApp } from "../../shared/testing/stock-app.js";
 import { password, silentLogger } from "../../shared/testing/test-app.js";
 import { startResetRequestsByEmail } from "./reset-requests-by-email.js";
@@ -518,9 +519,7 @@ describe("sending", () => {
 			throw new Error("Mailbox petro@example.com is full");
 		};
 		await ask();
-		const [code = ""] = refused.match(/\w{4}(-\w{4}){3}/) ?? [];
-		expect(code).not.toBe("");
-		expect((await confirmReset(code)).status).toBe(401);
+		expect((await confirmReset(readResetCode(refused))).status).toBe(401);
 		// API не надсилає повторно саме
 		setTime(start + minute);
 		await clock.next();
@@ -581,8 +580,7 @@ describe("sending", () => {
 		});
 		await ask();
 
-		const [code = ""] = sent.match(/\w{4}(-\w{4}){3}/) ?? [];
-		expect((await confirmReset(code)).status).toBe(204);
+		expect((await confirmReset(readResetCode(sent))).status).toBe(204);
 		expect(log).toContain('"reason":"unknown result"');
 	});
 
@@ -651,7 +649,7 @@ test("the log has categories, but no codes and addresses", async () => {
 	await confirmEmail(petroCookie);
 	const codes: string[] = [];
 	onEmail = (text) => {
-		codes.push(...(text.match(/\w{4}(-\w{4}){3}/) ?? []).slice(0, 1));
+		codes.push(readResetCode(text));
 		if (codes.length === 1) throw new Error(`Spam: ${text} for ${petro}`);
 	};
 	await ask({ from: "stranger@example.com" });

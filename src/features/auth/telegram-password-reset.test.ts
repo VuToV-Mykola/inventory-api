@@ -533,7 +533,7 @@ describe("updates", () => {
 		expect(log.match(/database failure/g)).toHaveLength(1);
 		const recorded = shop.db.select().from(handledTelegramUpdates).all();
 		expect(recorded.map(({ updateId }) => updateId)).not.toContain(1000);
-		setTime("10:01:00");
+		// Спроба без коду не рахується, тому хвилинний ліміт не заважає
 		expect(await resetStatus(await receiveResetCode())).toBe(204);
 	});
 });

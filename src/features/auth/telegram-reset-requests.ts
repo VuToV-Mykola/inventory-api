@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import { type Employee, employees } from "../employees/schema.js";
-import type { createCodeRequestCounter } from "./code-request-limits.js";
 import { isConfirmed } from "./confirmed-contacts.js";
 import { issueResetCode } from "./password-resets.js";
 
@@ -18,7 +17,8 @@ function refusalReason(employee: Employee, telegramUserId: number) {
 interface PhoneResetRequest {
 	phone: string;
 	telegramUserId: number;
-	countRequest: ReturnType<typeof createCodeRequestCounter>;
+	// Рахує спробу і повертає причину відмови, якщо вона є
+	countRequest: (key: string) => string | undefined;
 }
 
 // Приймає транзакцію: код і запис про оброблене повідомлення мають з'явитися разом

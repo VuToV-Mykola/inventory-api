@@ -8,8 +8,10 @@ import { isConfirmed } from "./confirmed-contacts.js";
 import { type ContactType, resetCodes } from "./schema.js";
 import { endAllSessions, hashToken } from "./sessions.js";
 
-export const resetCodeLifetimeMinutes = 15;
-const codeLifetimeMs = resetCodeLifetimeMinutes * 60 * 1000;
+const codeLifetimeMinutes = 15;
+const codeLifetimeMs = codeLifetimeMinutes * 60 * 1000;
+// На старіший лист або повідомлення з проханням про код відповіді вже ніхто не чекає
+export const longestResetRequestAgeMs = 15 * 60 * 1000;
 
 // Crockford Base32: без I, L, O та U, які легко сплутати, коли код диктують
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -19,6 +21,11 @@ function createCode() {
 	// 256 ділиться на 32 без остачі, тому всі символи однаково ймовірні
 	const symbols = Array.from(randomBytes(16), (byte) => alphabet[byte % 32]);
 	return symbols.join("").replace(/.{4}(?=.)/g, "$&-");
+}
+
+// Спільний початок листа і повідомлення в Telegram
+export function resetCodeText(code: string) {
+	return `Your Inventory password reset code is ${code}. It expires in ${codeLifetimeMinutes} minutes.`;
 }
 
 function normalizeCode(code: string) {

@@ -59,7 +59,7 @@ export function createApp({
 	}
 	if (!telegramBot) {
 		logger.warn(
-			"Telegram is not configured: phone confirmation is not available",
+			"Telegram is not configured: phone confirmation and password reset in Telegram are not available",
 		);
 	}
 

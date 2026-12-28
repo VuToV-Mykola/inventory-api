@@ -122,7 +122,7 @@ An employee receives no answer when a code is refused. Check these points first:
 - The subject is exactly `RESET`, and the email was sent from the address in the employee's record.
 - The request is in the inbox of the service mailbox. The API does not read the spam folder.
 - The code is not in the spam folder of the employee.
-- No earlier code is still valid. A code lives for 15 minutes: the employee uses it, or waits until it expires and asks again.
+- No earlier code by email is still valid. Codes from an administrator or the bot do not matter here. A code lives for 15 minutes: the employee uses it, or waits until it expires and asks again.
 
 If this does not help, an administrator can issue a code. The log never contains the address, the code or the answer of the email service. Find the message and its `reason`. `employeeId` is there when it is known:
 
@@ -152,7 +152,7 @@ Sources: [Gmail IMAP and SMTP](https://developers.google.com/workspace/gmail/ima
 
 ## Telegram
 
-Phone codes are sent by a Telegram bot of your own. Telegram does not charge for bots. The steps were checked against the Telegram documentation on 27 December 2026.
+Phone codes and reset codes in Telegram are sent by a bot of your own. Without it, employees can neither confirm a phone number nor ask for a reset code in Telegram. Telegram does not charge for bots. The steps were checked against the Telegram documentation on 27 December 2026.
 
 Every employee needs a Telegram account on the phone number that is in their record. A bot cannot write to a phone number first, so each employee opens the bot once and shares their number.
 

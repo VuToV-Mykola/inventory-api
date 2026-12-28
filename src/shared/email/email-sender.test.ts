@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { SMTPServer } from "smtp-server";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { startMailServer } from "../testing/mail-server.js";
 import { createEmailSender, EmailNotAcceptedError } from "./email-sender.js";
 
@@ -93,6 +93,53 @@ test("a message was not accepted when TLS failed", async () => {
 	expect(await sendTo(withoutTls, credentials)).toBeInstanceOf(
 		EmailNotAcceptedError,
 	);
+});
+
+// Обриває з'єднання замість відповіді на команду drop або, якщо це "content",
+// після першої частини листа
+async function startDroppingServer(drop: string, extension: string) {
+	return startTcpServer((socket) => {
+		let isContent = false;
+		socket.on("error", () => {});
+		socket.write("220 localhost\r\n");
+		socket.on("data", (chunk) => {
+			if (isContent) {
+				socket.destroy();
+				return;
+			}
+			// З PIPELINING клієнт надсилає кілька команд разом
+			for (const line of chunk.toString().trim().split("\r\n")) {
+				const command = line.slice(0, 4).toUpperCase();
+				if (command === drop) {
+					socket.destroy();
+					return;
+				}
+				isContent = command === "DATA";
+				if (isContent) socket.write("354 Go ahead\r\n");
+				else if (command === "EHLO") {
+					socket.write(`250-localhost\r\n250 ${extension}\r\n`);
+				} else socket.write("250 OK\r\n");
+			}
+		});
+	});
+}
+
+describe.each(["8BITMIME", "PIPELINING"])("with %s", (extension) => {
+	test.each(["MAIL", "RCPT", "DATA"])(
+		"a connection lost in reply to %s means that the message was not accepted",
+		async (command) => {
+			const port = await startDroppingServer(command, extension);
+
+			expect(await sendTo(port)).toBeInstanceOf(EmailNotAcceptedError);
+		},
+	);
+
+	test("the result is unknown when the connection is lost during the message", async () => {
+		const error = await sendTo(await startDroppingServer("content", extension));
+
+		expect(error).toBeInstanceOf(Error);
+		expect(error).not.toBeInstanceOf(EmailNotAcceptedError);
+	});
 });
 
 test("the result is unknown when the connection is lost after the message", async () => {

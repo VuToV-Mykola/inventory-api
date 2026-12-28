@@ -302,7 +302,7 @@ async function requestMariaCode(contact: "email" | "phone") {
 			.send({ code });
 }
 
-// Код на контакт ще не можна запросити через API, тому тест видає його сам
+// Запити коду листом і в Telegram перевіряють інші тести, тому цей видає код сам
 function issueContactCode(employeeId: number, contact: "email" | "phone") {
 	const { code } = issueResetCode(connection.db, { employeeId, way: contact });
 	return () =>

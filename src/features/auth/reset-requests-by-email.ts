@@ -17,14 +17,14 @@ import { isConfirmed } from "./confirmed-contacts.js";
 import {
 	hasResetCode,
 	issueResetCode,
-	resetCodeLifetimeMinutes,
+	longestResetRequestAgeMs,
+	resetCodeText,
 	withdrawResetCode,
 } from "./password-resets.js";
 import { mailboxPositions } from "./schema.js";
 
 const checkIntervalMs = 30_000;
 const longestPauseMs = 60_000;
-const oldestRequestMs = 15 * 60 * 1000;
 
 const way = "email";
 
@@ -167,7 +167,7 @@ function startChecks({
 	// Причина, з якої лист не є запитом, або адреса, за якою шукати працівника
 	function readRequest(email: ReceivedEmail) {
 		const age = email.receivedAt && Date.now() - email.receivedAt.getTime();
-		if (age === undefined || age > oldestRequestMs) {
+		if (age === undefined || age > longestResetRequestAgeMs) {
 			return { ignored: "old email" } as const;
 		}
 		if (isAutomatic(email)) return { ignored: "automatic email" } as const;
@@ -234,7 +234,7 @@ function startChecks({
 			await sendEmail({
 				to,
 				subject: "Your password reset code",
-				text: `Your Inventory password reset code is ${code}. It expires in ${resetCodeLifetimeMinutes} minutes. If you did not request it, ignore this email.`,
+				text: `${resetCodeText(code)} If you did not request it, ignore this email.`,
 			});
 		} catch (error) {
 			const isNotAccepted = error instanceof EmailNotAcceptedError;

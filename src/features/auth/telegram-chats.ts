@@ -8,14 +8,13 @@ import type {
 	TelegramUpdate,
 } from "../../shared/telegram/telegram-bot.js";
 import { createCodeRequestCounter } from "./code-request-limits.js";
-import { resetCodeLifetimeMinutes } from "./password-resets.js";
+import { longestResetRequestAgeMs, resetCodeText } from "./password-resets.js";
 import { handledTelegramUpdates, telegramChats } from "./schema.js";
 import { requestPhoneResetCode } from "./telegram-reset-requests.js";
 
 const minuteMs = 60 * 1000;
 const hourMs = 60 * minuteMs;
 const resetWindowMinutes = 10;
-const longestRequestAgeMs = 15 * minuteMs;
 // Удвічі довше, ніж Telegram зберігає повідомлення
 const updateMemoryMs = 48 * hourMs;
 const quietPeriodMs = 24 * hourMs;
@@ -92,7 +91,7 @@ type ResetOutcome = ReturnType<typeof requestPhoneResetCode>;
 
 function resetReply(outcome: ResetOutcome) {
 	if (outcome.result === "issued") {
-		return `Your Inventory password reset code is ${outcome.code}. It expires in ${resetCodeLifetimeMinutes} minutes. If you did not request it, tell an administrator.`;
+		return `${resetCodeText(outcome.code)} If you did not request it, tell an administrator.`;
 	}
 	// Однакова відповідь: бот не має показувати, хто працює в крамниці
 	return outcome.result === "refused"
@@ -154,7 +153,7 @@ function createUpdateHandler({ db, logger, bot }: PollingDependencies) {
 		const { forward_origin: forwarded } = parsed.data;
 
 		// Після довгої зупинки сервера старий запит уже ніхто не чекає
-		const isRecent = Date.now() - date * 1000 <= longestRequestAgeMs;
+		const isRecent = Date.now() - date * 1000 <= longestResetRequestAgeMs;
 		const isReset = isResetCommand(text, bot.username);
 		if (isReset && !isRecent) return;
 
@@ -170,6 +169,7 @@ function createUpdateHandler({ db, logger, bot }: PollingDependencies) {
 			isRecent &&
 			(resetWindows.get(chat.id) ?? 0) > Date.now();
 
+		let countedKey: string | undefined;
 		function handleOnce() {
 			return db.transaction(
 				(tx) => {
@@ -183,7 +183,11 @@ function createUpdateHandler({ db, logger, bot }: PollingDependencies) {
 					return requestPhoneResetCode(tx, {
 						phone,
 						telegramUserId: from.id,
-						countRequest,
+						countRequest: (key) => {
+							const limit = countRequest(key);
+							if (!limit) countedKey = key;
+							return limit;
+						},
 					});
 				},
 				{ behavior: "immediate" },
@@ -194,6 +198,8 @@ function createUpdateHandler({ db, logger, bot }: PollingDependencies) {
 		try {
 			outcome = handleOnce();
 		} catch (error) {
+			// Лічильник у пам'яті не скасовується разом із транзакцією
+			if (countedKey !== undefined) countRequest.undo(countedKey);
 			if (!isReset && !isRequest) throw error;
 			logger.error(
 				{ way: "phone", reason: "database failure" },

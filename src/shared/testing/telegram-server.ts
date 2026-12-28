@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createTelegramBot } from "../telegram/telegram-bot.js";
+import { readResetCode } from "./reset-code.js";
 
 interface SentMessage {
 	chat_id: number;
@@ -163,7 +164,5 @@ export function telegramCode(message: SentMessage | undefined) {
 }
 
 export function telegramResetCode(message: SentMessage | undefined) {
-	const code = message?.text.match(/reset code is (\S+)\. /)?.[1];
-	if (!code) throw new Error("The message has no reset code");
-	return code;
+	return readResetCode(message?.text);
 }

@@ -54,9 +54,12 @@ export function createEmailSender({
 		const transport = createTransport(options);
 		let handedOver = false;
 		transport.use("stream", (mail, callback) => {
-			// nodemailer відкриває потік листа лише після з'єднання, TLS і входу
+			// Потік листа створюється ще до MAIL, але читати його nodemailer починає
+			// лише після згоди сервера на DATA. До того сервер не має жодної частини листа
 			mail.message.processFunc((input) => {
-				handedOver = true;
+				input.once("resume", () => {
+					handedOver = true;
+				});
 				return input;
 			});
 			callback();

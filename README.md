@@ -80,9 +80,10 @@ An employee who forgot their password sets a new one with a reset code. No publi
 
 A code works once and for 15 minutes. Letter case and hyphens do not matter. The database keeps only its hash. These events withdraw a code earlier:
 
-- A newer code from an administrator for the same employee.
-- A password reset, a password change or the deactivation of the employee. A change of their role or contacts does not withdraw it.
-- The deactivation of the administrator who issued it, or the loss of their role. The code does not work again when the access or the role returns.
+- A newer code that the employee gets in the same way, from an administrator or from the bot. An email does not replace an email code that is still valid.
+- A password reset, a password change or the deactivation of the employee. A change of their role does not withdraw it.
+- For a code by email, a change of the email address. For a code in Telegram, a change of the phone number or its confirmation with another Telegram account. A code from an administrator does not depend on the contacts.
+- For a code from an administrator, the deactivation of the administrator who issued it, or the loss of their role. The code does not work again when the access or the role returns.
 
 `POST /auth/password-reset/confirm` takes the code only in the header `Authorization: Bearer <code>`, and JSON with `newPassword`, which follows the same rules as at registration:
 
@@ -278,7 +279,7 @@ With `COOKIE_SECURE=true` some clients do not send the cookie over plain HTTP, a
 - If the value is too low, all employees share the proxy's address, and the failed sign-ins of one person can lock out everyone.
 - If the value is too high, a client can forge its address and avoid the limits.
 
-Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER` and `IMAP_PASSWORD` are required together and need the SMTP variables, because SMTP sends the code. Without them the server starts with a warning, and employees cannot ask for a reset code by email, but confirmation codes still work. Without the Telegram variables the server also starts with a warning, and phone codes are not available. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
+Without the SMTP variables the server starts with a warning, and email codes are not available. `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are required together, and `SMTP_USER` and `SMTP_PASSWORD` are an optional pair. `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER` and `IMAP_PASSWORD` are required together and need the SMTP variables, because SMTP sends the code. Without them the server starts with a warning, and employees cannot ask for a reset code by email, but confirmation codes still work. Without the Telegram variables the server also starts with a warning, and employees can neither confirm a phone number nor ask for a reset code in Telegram. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are required together. A partial configuration stops the startup. [Service setup](docs/service-setup.md) explains where to get the values.
 
 ## Commands
 
