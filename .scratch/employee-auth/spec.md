@@ -10,6 +10,8 @@ Anyone who can reach the Inventory API can use it. The shop cannot tell which em
 
 ## Solution
 
+> **Changed later:** employees use the API without confirmed contacts, see the spec of `employee-administration`. A forgotten password is reset with a reset code, not a link, see the spec of `protected-password-recovery`.
+
 Employees sign in with a username, email or phone number and a password. A successful sign-in starts a session that lasts seven days and is carried by a cookie. Every endpoint requires a session unless it is explicitly public.
 
 An administrator registers employees, gives each one a role, and deactivates those who leave. Deactivation ends all of the employee's sessions at once and prevents new ones. The first administrator is created with a command on the server.
@@ -19,6 +21,8 @@ A registered employee signs in and confirms their email and phone number with co
 Employees can change their own password. An employee who forgot it can reset it through email.
 
 ## User Stories
+
+> **Changed later:** stories 31 and 35 describe a limit for unconfirmed contacts that the spec of `employee-administration` removed. Stories 40 and 41 describe a reset by a link that the spec of `protected-password-recovery` replaced with reset codes.
 
 ### First administrator
 
@@ -94,30 +98,30 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### Access by default
 
-- One authentication check runs before all routes except the public ones. New routes are therefore protected without any action by their author.
-- The public endpoints are health, sign-in, and the two password reset endpoints. Registration is not public: only an administrator can register employees. The reset endpoints were added to the original list on purpose: an employee who forgot the password cannot have a session.
-- Without a valid session, any other address responds 401, including addresses that do not exist. With a session, an unknown address responds 404. The existing test that expects 404 for an anonymous request must be changed accordingly.
+- One authentication check runs before all routes except the public ones and the confirmation of a password reset. New routes are therefore protected without any action by their author.
+- Without a session only `GET /health` and `POST /auth/login` are available. There is no self-registration: only an administrator can register employees.
+- A password reset is a separate case, because an employee who forgot the password cannot have a session. `POST /auth/password-reset/confirm` requires a single-use reset code instead of a session. `POST /auth/password-reset/request` was removed, so it responds like any unknown address. This feature first made both endpoints public; the spec of `protected-password-recovery` replaced that decision.
+- Without a valid session, every other address responds 401, including addresses that do not exist. With a session, an unknown address responds 404. The existing test that expects 404 for an anonymous request must be changed accordingly.
 - A signed-in employee without the required role receives 403.
-- A signed-in employee with an unconfirmed email or phone number, unless created with the first administrator command, can use only the contact confirmation endpoints, `GET /auth/me` and `POST /auth/logout`. Every other address that is not public responds 403 with a message about unconfirmed contacts.
+- Access depends only on the session and the role, not on contact confirmation. This feature first limited employees with unconfirmed contacts; the spec of `employee-administration` removed that limit.
 
 ### API contract
 
-| Endpoint                               | Access                                      | Success                               |
-| -------------------------------------- | ------------------------------------------- | ------------------------------------- |
-| `GET /health`                          | public                                      | unchanged                             |
-| `POST /auth/login`                     | public                                      | 200, current employee, session cookie |
-| `POST /auth/logout`                    | any employee                                | 204, cookie cleared                   |
-| `GET /auth/me`                         | any employee                                | 200, current employee                 |
-| `POST /auth/contacts/:contact/code`    | any employee                                | 202, code sent                        |
-| `POST /auth/contacts/:contact/confirm` | any employee                                | 200, current employee                 |
-| `POST /auth/password`                  | employee with confirmed contacts, or exempt | 204                                   |
-| `POST /auth/password-reset/request`    | public                                      | 202                                   |
-| `POST /auth/password-reset/confirm`    | public                                      | 204                                   |
-| `POST /employees`                      | administrator                               | 201, new employee                     |
-| `GET /employees`                       | administrator, manager                      | 200, one page of employees            |
-| `PATCH /employees/:id/contacts`        | administrator                               | 200, employee                         |
-| `POST /employees/:id/deactivate`       | administrator                               | 200, employee                         |
-| `POST /employees/:id/activate`         | administrator                               | 200, employee                         |
+| Endpoint                               | Access                 | Success                               |
+| -------------------------------------- | ---------------------- | ------------------------------------- |
+| `GET /health`                          | public                 | unchanged                             |
+| `POST /auth/login`                     | public                 | 200, current employee, session cookie |
+| `POST /auth/logout`                    | any employee           | 204, cookie cleared                   |
+| `GET /auth/me`                         | any employee           | 200, current employee                 |
+| `POST /auth/contacts/:contact/code`    | any employee           | 202, code sent                        |
+| `POST /auth/contacts/:contact/confirm` | any employee           | 200, current employee                 |
+| `POST /auth/password`                  | any employee           | 204                                   |
+| `POST /auth/password-reset/confirm`    | reset code             | 204                                   |
+| `POST /employees`                      | administrator          | 201, new employee                     |
+| `GET /employees`                       | administrator, manager | 200, one page of employees            |
+| `PATCH /employees/:id/contacts`        | administrator          | 200, employee                         |
+| `POST /employees/:id/deactivate`       | administrator          | 200, employee                         |
+| `POST /employees/:id/activate`         | administrator          | 200, employee                         |
 
 - Sign-in accepts two fields: `login`, which is a username, email or phone number, and `password`.
 - `:contact` is `email` or `phone`. Any other value responds 404.
@@ -129,9 +133,11 @@ Employees can change their own password. An employee who forgot it can reset it 
 - Deactivating a deactivated employee, or activating an active one, succeeds and changes nothing.
 - A password change takes two fields: `currentPassword` and `newPassword`.
 - A wrong current password during a password change responds 400 with `error.fields`, not 401, because 401 means that the session is not valid. The message for `currentPassword` is `Incorrect password`.
-- An invalid, used or expired reset token responds 400 with one common message.
+- An invalid, used or expired reset code responds 401 with one common message.
 
 ### Data model
+
+> **Changed later:** the exemption from contact confirmation was removed, see the spec of `employee-administration`. Reset codes replaced the reset tokens, see the spec of `protected-password-recovery`.
 
 - **Employee**: id, first name, last name, username, email, phone number, role, password hash, creation time, the times when the email and the phone number were confirmed, whether access is exempt from contact confirmation, and deactivation time. The exemption is set only by the first administrator command. A confirmation time is empty while the contact is unconfirmed; the deactivation time is empty while the employee is active.
 - **Session**: token hash, employee, creation time, expiry time.
@@ -172,6 +178,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### Contact confirmation
 
+> **Changed later:** unconfirmed contacts do not limit access, see the spec of `employee-administration`. A confirmed phone number can be confirmed again with another Telegram account, and a changed contact withdraws only the reset code of that contact, see the spec of `protected-password-recovery`.
+
 - Codes are sent when the signed-in employee requests them, not at registration. Registration therefore works without the email service and the Telegram bot.
 - A code has 6 digits from a cryptographically secure random source, works once and expires after 10 minutes. A new request replaces the previous code.
 - After 5 failed attempts the code is deleted. An invalid, used or expired code responds 400 with one common message.
@@ -208,6 +216,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 
 ### Sign-in protection
 
+> **Changed later:** the public endpoint for reset requests was removed. The limits of a password reset are in the spec of `protected-password-recovery`.
+
 - An unknown login, a wrong password and a deactivated employee produce the same 401 response. The reason is written only to the log.
 - When the login is unknown, a password hash is still verified against a dummy value, so that response time does not reveal whether the employee exists.
 - Failed sign-ins are limited to 10 per 15 minutes for a pair of IP address and normalized login, and to 100 per 15 minutes for an IP address. Above the limit the response is 429. Successful sign-ins do not count.
@@ -215,6 +225,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 - Password reset requests use the same two limits, but every request counts.
 
 ### Password reset
+
+> **Changed later:** the spec of `protected-password-recovery` replaced this section. An employee gets a reset code by email, in Telegram or from an administrator, and no public endpoint starts a reset.
 
 - A request always responds 202, whether or not the email belongs to an active employee who confirmed it. The response does not wait for the email to be sent, so its timing reveals nothing. Sending failures are logged.
 - Deactivated employees, unknown addresses and unconfirmed addresses receive no email. Sending to an unconfirmed address could give access to a stranger when the address was mistyped at registration.
@@ -231,6 +243,8 @@ Employees can change their own password. An employee who forgot it can reset it 
 - It uses the same creation logic and validation as registration.
 
 ### Configuration
+
+> **Changed later:** `PASSWORD_RESET_URL` was removed, see the spec of `protected-password-recovery`.
 
 New variables, validated at startup like the existing ones and documented in the README and in the example environment file:
 
@@ -252,6 +266,8 @@ Partial SMTP or Telegram configuration is a startup error.
 
 ### Service setup guide
 
+> **Changed later:** the guide describes reset codes and has no link address, see the spec of `protected-password-recovery`.
+
 - The project documentation gets a step-by-step guide in English for a person who has not used these services before. The README links to it.
 - It covers the email server: what is needed from the provider, the variables, and how to find out why an email did not arrive.
 - It covers Telegram: creating the bot, the variables, what an employee does in the bot, and how to find out why a code did not arrive.
@@ -266,6 +282,8 @@ Partial SMTP or Telegram configuration is a startup error.
 - Development: `smtp-server` and the type packages for the libraries that need them.
 
 ### Delivery order
+
+> **Changed later:** later features removed the access limit of ticket 08 and replaced the reset by a link of ticket 09, see the specs of `employee-administration` and `protected-password-recovery`.
 
 One ticket per item, in the `issues` folder next to this spec:
 
@@ -289,6 +307,8 @@ Contact correction comes before the access limit, so that an employee with a mis
 
 ### Seams
 
+> **Changed later:** the tests of a password reset read reset codes, not links, see the spec of `protected-password-recovery`.
+
 Agreed with the project owner:
 
 - **HTTP requests to the assembled application with a real SQLite file.** This is the main seam, and it already exists: the health and unknown-route tests work this way and are the model to follow. Test databases are prepared with the generated migrations, so the migrations are tested too. Hashing, sessions and phone number formatting have no separate unit tests.
@@ -302,6 +322,8 @@ Supporting entry points:
 
 ### Live check
 
+> **Changed later:** an employee has access before confirming contacts, see the spec of `employee-administration`. A password is reset with a code, not a link, see the spec of `protected-password-recovery`.
+
 Automated tests do not prove that the real services are configured correctly. Real employees, including the first administrator, always confirm their contacts through the real email server and Telegram bot; there is no test mode in the running application.
 
 After the services are configured, a person performs this check once in each environment and records the result in the ticket:
@@ -313,6 +335,8 @@ After the services are configured, a person performs this check once in each env
 Ticket 06 also needs the email half of check 1. Ticket 08 is complete after check 1, because the project owner decided to skip check 2 there. Ticket 09 is complete only after check 3.
 
 ### Coverage
+
+> **Changed later:** the tests of the limit for unconfirmed contacts and of reset tokens were replaced, see the specs of `employee-administration` and `protected-password-recovery`.
 
 Behavior that must be covered:
 
@@ -333,6 +357,8 @@ Behavior that must be covered:
 
 ## Out of Scope
 
+> **Changed later:** an administrator can change an employee's role, name and username, see the spec of `employee-administration`. An administrator can also issue a reset code, and no page for a reset link is needed, see the spec of `protected-password-recovery`.
+
 - Self-registration and invitations.
 - Changing an employee's role, name or username after registration.
 - Changing one's own email or phone number without an administrator's access.
@@ -347,6 +373,8 @@ Behavior that must be covered:
 - Rate limits shared between several servers.
 
 ## Further Notes
+
+> **Changed later:** unconfirmed contacts do not limit access, see the spec of `employee-administration`. An employee without a confirmed contact can get a reset code from an administrator, see the spec of `protected-password-recovery`.
 
 - Until ticket 09 is delivered, a forgotten password can only be handled manually on the server.
 - Employees registered before ticket 08 is delivered must confirm their contacts once it is.
