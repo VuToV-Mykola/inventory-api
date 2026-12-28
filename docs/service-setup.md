@@ -1,6 +1,6 @@
 # Service setup
 
-The API sends confirmation codes by email and through a Telegram bot, and password reset links by email. This guide sets up both from the beginning. The API also starts without them, but then employees cannot confirm their contacts or reset a forgotten password, and those registered over the API have no access to the rest of it.
+The API sends confirmation codes by email and through a Telegram bot, and password reset links by email. This guide sets up both from the beginning. The API also starts without them, and employees can do their daily work, but then they cannot confirm their contacts or reset a forgotten password.
 
 Keep real credentials only in the local `.env` file or in the secret storage of the server. Do not commit them, and do not send them in messages.
 
@@ -177,9 +177,8 @@ The first administrator:
 A registered employee, whose email address and phone number differ from the administrator's:
 
 1. Register a real employee with the role `manager` and sign in as them.
-2. Request `GET /employees`: 403 about unconfirmed contacts.
-3. Confirm the email and request the list again: still 403.
-4. Confirm the phone number and request the list again: 200.
+2. Request `GET /employees` before confirming any contact: 200.
+3. Confirm the email address and the phone number in the same way as the administrator: 200 for both.
 
 Password reset, for an employee with a confirmed email:
 

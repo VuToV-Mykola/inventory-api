@@ -63,19 +63,31 @@ export const registrationSchema = employeeInputSchema.extend({
 	),
 });
 
+// Для схем, де всі поля необов'язкові. Невідомих полів у change вже немає: схема їх відкинула
+function requireAnyOf(fields: readonly string[], message: string) {
+	return (change: object, context: z.RefinementCtx) => {
+		if (Object.keys(change).length > 0) return;
+		for (const field of fields) {
+			context.addIssue({ code: "custom", path: [field], message });
+		}
+	};
+}
+
+const correctableFields = registrationSchema.omit({ password: true });
+
+export const employeeChangeSchema = correctableFields
+	.partial()
+	.superRefine(
+		requireAnyOf(
+			Object.keys(correctableFields.shape),
+			"At least one field is required",
+		),
+	);
+
 export const contactChangeSchema = employeeInputSchema
 	.pick({ email: true, phone: true })
 	.partial()
-	.superRefine(({ email, phone }, context) => {
-		if (email !== undefined || phone !== undefined) return;
-		for (const field of contactTypes) {
-			context.addIssue({
-				code: "custom",
-				path: [field],
-				message: "Email or phone is required",
-			});
-		}
-	});
+	.superRefine(requireAnyOf(contactTypes, "Email or phone is required"));
 
 export const passwordChangeSchema = z
 	.object({
@@ -101,4 +113,4 @@ export type EmployeeInput = z.input<typeof employeeInputSchema>;
 
 // Дані, які вже пройшли перевірку і нормалізацію
 export type Registration = z.output<typeof registrationSchema>;
-export type ContactChange = z.output<typeof contactChangeSchema>;
+export type EmployeeChange = z.output<typeof employeeChangeSchema>;

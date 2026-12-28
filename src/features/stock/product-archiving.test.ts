@@ -26,7 +26,7 @@ const salt = { ...sugar, id: 2, sku: "P-000002", name: "Сіль" };
 beforeEach(async () => {
 	shop = await startStockApp("product-archiving");
 	({ app, administratorCookie } = shop);
-	managerCookie = await shop.registerConfirmed("maria", "manager");
+	managerCookie = await shop.register("maria", "manager");
 	for (const { name, unit } of [sugar, salt]) {
 		await shop.post("/products", managerCookie, { name, unit });
 	}
@@ -281,17 +281,14 @@ describe.each(["archive", "restore"] as const)("%s", (action) => {
 		expect((await change(1, action, administratorCookie)).status).toBe(200);
 	});
 
-	test("is refused for a worker, without confirmed contacts and without a session", async () => {
+	test("is refused for a worker and without a session", async () => {
 		if (action === "restore") await archive(1);
 		const before = (await get("/products/1")).body;
 		const workerCookie = await shop.register("petro", "worker");
 
-		const unconfirmed = await change(1, action, workerCookie);
-		await shop.confirmContacts(workerCookie);
 		const worker = await change(1, action, workerCookie);
 		const anonymous = await change(1, action, "");
 
-		expect(unconfirmed.status).toBe(403);
 		expect(worker.status).toBe(403);
 		expect(worker.body.error.message).toBe(
 			"Your role does not allow this action",

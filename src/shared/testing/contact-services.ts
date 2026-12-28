@@ -28,17 +28,25 @@ export async function startContactServices(db: Database) {
 		}
 	}
 
-	async function confirmEmail(app: App, cookie: string) {
+	async function requestEmailCode(app: App, cookie: string) {
 		await post(app, cookie, "email/code");
-		const code = emailCode(mail.emails.at(-1));
+		return emailCode(mail.emails.at(-1));
+	}
+
+	async function requestPhoneCode(app: App, cookie: string) {
+		const me = await request(app).get("/auth/me").set("Cookie", cookie);
+		await telegram.shareContact(me.body.phone, me.body.id);
+		await post(app, cookie, "phone/code");
+		return telegramCode(telegram.messages.at(-1));
+	}
+
+	async function confirmEmail(app: App, cookie: string) {
+		const code = await requestEmailCode(app, cookie);
 		await post(app, cookie, "email/confirm", { code });
 	}
 
 	async function confirmPhone(app: App, cookie: string) {
-		const me = await request(app).get("/auth/me").set("Cookie", cookie);
-		await telegram.shareContact(me.body.phone, me.body.id);
-		await post(app, cookie, "phone/code");
-		const code = telegramCode(telegram.messages.at(-1));
+		const code = await requestPhoneCode(app, cookie);
 		await post(app, cookie, "phone/confirm", { code });
 	}
 
@@ -46,6 +54,7 @@ export async function startContactServices(db: Database) {
 		// Для createApp
 		senders: { sendEmail: mail.sendEmail, telegramBot: telegram.bot },
 		emails: mail.emails,
+		requestCode: { email: requestEmailCode, phone: requestPhoneCode },
 		confirmEmail,
 		confirmPhone,
 		confirmContacts: async (app: App, cookie: string) => {

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their contacts and control their access. Administrators and managers add, correct, archive and restore products, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
+Inventory management API for a small shop. Employees can sign in, sign out, change or reset their password and confirm their contacts, and administrators register them, correct their data, change their roles and control their access. Administrators and managers add, correct, archive and restore products, administrators, managers and workers record receipts and issues, and every employee sees the products with their stock levels and history.
 
 ## Requirements
 
@@ -41,14 +41,14 @@ Use the same command to create another administrator when nobody can sign in.
 
 ## Authentication
 
-| Endpoint                            | Access             | Success                               |
-| ----------------------------------- | ------------------ | ------------------------------------- |
-| `POST /auth/login`                  | public             | 200, current employee, session cookie |
-| `GET /auth/me`                      | signed in          | 200, current employee                 |
-| `POST /auth/logout`                 | signed in          | 204, cookie cleared                   |
-| `POST /auth/password`               | confirmed contacts | 204                                   |
-| `POST /auth/password-reset/request` | public             | 202                                   |
-| `POST /auth/password-reset/confirm` | public             | 204                                   |
+| Endpoint                            | Access    | Success                               |
+| ----------------------------------- | --------- | ------------------------------------- |
+| `POST /auth/login`                  | public    | 200, current employee, session cookie |
+| `GET /auth/me`                      | signed in | 200, current employee                 |
+| `POST /auth/logout`                 | signed in | 204, cookie cleared                   |
+| `POST /auth/password`               | signed in | 204                                   |
+| `POST /auth/password-reset/request` | public    | 202                                   |
+| `POST /auth/password-reset/confirm` | public    | 204                                   |
 
 `POST /auth/login` takes JSON with `login` (a username, email or phone number) and `password`. The session lasts seven days.
 
@@ -56,7 +56,20 @@ Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address
 
 `POST /auth/password` takes JSON with `currentPassword` and `newPassword`. The new password has 12 to 128 characters and must differ from the current one. The change ends all other sessions of the employee and keeps the one that made it. A wrong current password responds 400 and names the field in `error.fields`. After 10 wrong current passwords of one employee in 15 minutes, the endpoint responds 429 with the same headers as sign-in. This limit is separate from the sign-in limits.
 
-Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+Every address except `GET /health`, `POST /auth/login` and the two [password reset](#password-reset) endpoints responds 401 without a session, including addresses that do not exist. With a session, an address that does not exist responds 404. New routers are protected when they are added in `src/app.ts` below `requireSession`.
+
+### Changes during a request
+
+Every write that depends on a role checks the session and the role again, in the same transaction. These are all the changes under [Employees](#employees), [Products](#products) and [Movements](#movements). If the session or the role changed while such a request was in progress:
+
+- A session that ended for any reason, such as sign-out, deactivation, a password reset or expiry, responds 401, and nothing is written.
+- A role that no longer allows the action responds 403, and nothing is written. If the new role still allows it, the request succeeds.
+
+These responses come before 400, 404 and 409, also when the change happened while the request body was arriving. They do not show which usernames, contacts or product names are taken.
+
+Writes that any signed-in employee can make for themselves, such as `POST /auth/password`, do not depend on a role and do not use this check.
+
+In the code, a route whose write depends on a role takes its roles from `requireRole` and its body from `jsonFromAuthor`, and writes through `writeAsAuthor`. All three are in `src/features/auth/role-check.ts`.
 
 ### Password reset
 
@@ -68,13 +81,9 @@ The email contains a link to the page from `PASSWORD_RESET_URL` with the `token`
 
 Requests are limited per 15 minutes: 10 for one email from one IP address, and 100 from one IP address for all emails together. Unlike sign-in, every request counts. Above a limit the response is 429 with the same headers as sign-in. The counters are separate from those of sign-in, so an employee who reached the sign-in limit can still request a reset. A reset does not clear the sign-in limit. Without SMTP every request responds 503.
 
-### Access before contact confirmation
-
-An employee registered over the API has access only after confirming both contacts. Until then they can use `GET /auth/me`, `POST /auth/logout` and the [contact confirmation](#contact-confirmation) endpoints. Every other address that is not public responds 403 with `Confirm your email and phone number first`, including addresses that do not exist. A missing role has a different message. Access opens without a new sign-in, and is limited again when an administrator changes a contact.
-
-An administrator created with `npm run admin:create` is not limited. New routers get this check when they are added below `requireConfirmedContacts`.
-
 ## Contact confirmation
+
+Access depends only on the session and the role, so employees can work without confirming their contacts. Contact confirmation is needed only to reset a forgotten password: the link goes only to a confirmed email address, whatever the role.
 
 | Endpoint                               | Access    | Success               |
 | -------------------------------------- | --------- | --------------------- |
@@ -97,6 +106,7 @@ To set up the email service and the Telegram bot, see [Service setup](docs/servi
 | -------------------------------- | ---------------------- | -------------------------- |
 | `POST /employees`                | administrator          | 201, new employee          |
 | `GET /employees`                 | administrator, manager | 200, one page of employees |
+| `PATCH /employees/:id`           | administrator          | 200, employee              |
 | `PATCH /employees/:id/contacts`  | administrator          | 200, employee              |
 | `POST /employees/:id/deactivate` | administrator          | 200, employee              |
 | `POST /employees/:id/activate`   | administrator          | 200, employee              |
@@ -104,6 +114,14 @@ To set up the email service and the Telegram bot, see [Service setup](docs/servi
 `POST /employees` takes JSON with `firstName`, `lastName`, `username`, `email`, `phone`, `role` (`administrator`, `manager` or `worker`) and `password`, all required. Invalid data responds 400, and a username, email or phone number that is already taken responds 409. Both name the fields in `error.fields`.
 
 `GET /employees` returns `employees`, `page`, `limit` and `total`, the number of all employees. The order is the order of registration, and deactivated employees are included with `active: false`. Choose the page with `?page=2&limit=50`. The default is page 1 with 20 employees, and `limit` is at most 100.
+
+`PATCH /employees/:id` takes JSON with any of `firstName`, `lastName`, `username`, `email`, `phone` and `role`, under the same rules as registration. At least one of them is required, and other fields are ignored. Only the fields that were sent change, and a value equal to the current one changes nothing. Invalid data responds 400. A username, email or phone number of another employee responds 409, and so does a change of the administrator's own role. `error.fields` names every refused field; then nothing changes.
+
+A new username does not end the employee's sessions. The next sign-in needs it or a contact, and the old username is free at once. A changed contact follows the rules of the next endpoint. The data of a deactivated employee, including the role, can be corrected too, and this does not return their access.
+
+A new role takes effect at once, also in the employee's current sessions: the next request can use a gained permission and receives 403 for a lost one. The sessions continue, and confirmation codes and password reset links keep working.
+
+The shop always keeps at least one active administrator. Administrators can neither change their own role nor deactivate themselves, and every change checks in its transaction that its author is still an active administrator. When two administrators change each other's role or deactivate each other at the same time, only the first change succeeds. Administrators can send their own current role together with other changes.
 
 `PATCH /employees/:id/contacts` takes JSON with `email`, `phone` or both, under the same rules as registration. A changed contact becomes unconfirmed, and the code sent to the old value stops working. A value equal to the current one changes nothing. The employee's sessions keep working, and the next sign-in needs the new contact or the username. A contact that belongs to another employee responds 409 and names the field in `error.fields`; then neither contact changes. The contacts of a deactivated employee can be corrected too.
 
@@ -142,17 +160,13 @@ A role that does not allow the action responds 403.
 
 Archive a product that the shop no longer trades in. Only a product with a stock level of 0 can be archived; otherwise the response is 409. An archived product keeps its SKU and history, can still be opened and corrected under the same rules, but a new movement of it responds 409. Restoration returns it to the usual list. Repeating either action responds 200 and changes nothing.
 
-### Deactivation during a request
-
-An employee deactivated while their request to change a product or record a movement is in progress receives 401 before any other error, and nothing changes.
-
 ## Movements
 
-| Endpoint                      | Access          | Success                             |
-| ----------------------------- | --------------- | ----------------------------------- |
-| `POST /products/:id/receipts` | manager, worker | 201, new movement; 200 for a repeat |
-| `POST /products/:id/issues`   | manager, worker | 201, new movement; 200 for a repeat |
-| `GET /products/:id/movements` | all roles       | 200, one page of movements          |
+| Endpoint                      | Access                         | Success                             |
+| ----------------------------- | ------------------------------ | ----------------------------------- |
+| `POST /products/:id/receipts` | administrator, manager, worker | 201, new movement; 200 for a repeat |
+| `POST /products/:id/issues`   | administrator, manager, worker | 201, new movement; 200 for a repeat |
+| `GET /products/:id/movements` | all roles                      | 200, one page of movements          |
 
 A receipt brings a quantity of a product into stock, and an issue takes it out for any reason. A mistake is corrected with an opposite movement. A movement has `id`, `type` (`receipt` or `issue`), `quantity`, `comment`, `createdAt` (ISO 8601, UTC) and `employee`, its author, with only `id`, `firstName` and `lastName`. The server sets the time and takes the author from the session; values for them in the request have no effect.
 

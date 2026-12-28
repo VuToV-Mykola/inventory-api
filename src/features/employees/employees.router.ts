@@ -1,16 +1,19 @@
-import { json, Router } from "express";
+import { Router } from "express";
 import type { Database } from "../../shared/db/database.js";
 import { HttpError, invalidRequest } from "../../shared/http/errors.js";
 import { pageQuerySchema, parseId } from "../../shared/http/request-rules.js";
-import { requireRole } from "../auth/role-check.js";
-import { contactChangeSchema, registrationSchema } from "./employee-input.js";
+import { jsonFromAuthor, requireRole } from "../auth/role-check.js";
+import {
+	contactChangeSchema,
+	employeeChangeSchema,
+	registrationSchema,
+} from "./employee-input.js";
 import {
 	activateEmployee,
-	changeContacts,
+	changeEmployee,
 	deactivateEmployee,
 	listEmployees,
 	registerEmployee,
-	takenMessage,
 	toEmployeeResponse,
 } from "./employees.js";
 
@@ -22,41 +25,28 @@ function employeeId(value: unknown) {
 	return parseId(value, employeeNotFound);
 }
 
-function takenError(message: string, fields: string[]) {
-	return new HttpError(
-		409,
-		message,
-		Object.fromEntries(fields.map((field) => [field, takenMessage])),
-	);
-}
-
-function accessChangeError(
-	reason: "unknown employee" | "administrator is deactivated",
-) {
-	return reason === "unknown employee"
-		? employeeNotFound()
-		: new HttpError(401, "Unauthorized");
-}
-
 export function createEmployeesRouter(db: Database) {
 	const router = Router();
+	const parseBody = jsonFromAuthor(db);
 
 	router.post(
 		"/employees",
 		requireRole("administrator"),
-		json(),
+		parseBody,
 		async (req, res) => {
 			const body = registrationSchema.safeParse(req.body ?? {});
 			if (!body.success) throw invalidRequest(body.error);
 
 			const registration = await registerEmployee(db, {
-				administratorId: res.locals.employee.id,
+				author: res.locals.author,
 				registration: body.data,
 			});
 			if (!registration.ok) {
-				throw registration.reason === "taken fields"
-					? takenError("Employee already exists", registration.takenFields)
-					: accessChangeError(registration.reason);
+				throw new HttpError(
+					409,
+					"Employee already exists",
+					registration.fields,
+				);
 			}
 			res.status(201).json(toEmployeeResponse(registration.employee));
 		},
@@ -82,14 +72,15 @@ export function createEmployeesRouter(db: Database) {
 		"/employees/:id/deactivate",
 		requireRole("administrator"),
 		(req, res) => {
-			const id = employeeId(req.params.id);
-			const administratorId = res.locals.employee.id;
-			if (id === administratorId) {
-				throw new HttpError(409, "You cannot deactivate yourself");
+			const deactivation = deactivateEmployee(db, {
+				id: employeeId(req.params.id),
+				author: res.locals.author,
+			});
+			if (!deactivation.ok) {
+				throw deactivation.reason === "own record"
+					? new HttpError(409, "You cannot deactivate yourself")
+					: employeeNotFound();
 			}
-
-			const deactivation = deactivateEmployee(db, { id, administratorId });
-			if (!deactivation.ok) throw accessChangeError(deactivation.reason);
 			res.json(toEmployeeResponse(deactivation.employee));
 		},
 	);
@@ -100,31 +91,55 @@ export function createEmployeesRouter(db: Database) {
 		(req, res) => {
 			const activation = activateEmployee(db, {
 				id: employeeId(req.params.id),
-				administratorId: res.locals.employee.id,
+				author: res.locals.author,
 			});
-			if (!activation.ok) throw accessChangeError(activation.reason);
+			if (!activation.ok) throw employeeNotFound();
 			res.json(toEmployeeResponse(activation.employee));
+		},
+	);
+
+	router.patch(
+		"/employees/:id",
+		requireRole("administrator"),
+		parseBody,
+		(req, res) => {
+			const id = employeeId(req.params.id);
+			// Копія перетворює масив на об'єкт, тому відповідь називає поля і для нього
+			const body = employeeChangeSchema.safeParse({ ...req.body });
+			if (!body.success) throw invalidRequest(body.error);
+
+			const change = changeEmployee(db, {
+				id,
+				author: res.locals.author,
+				change: body.data,
+			});
+			if (!change.ok) {
+				throw change.reason === "refused fields"
+					? new HttpError(409, "Employee cannot be changed", change.fields)
+					: employeeNotFound();
+			}
+			res.json(toEmployeeResponse(change.employee));
 		},
 	);
 
 	router.patch(
 		"/employees/:id/contacts",
 		requireRole("administrator"),
-		json(),
+		parseBody,
 		(req, res) => {
 			const id = employeeId(req.params.id);
 			const body = contactChangeSchema.safeParse(req.body ?? {});
 			if (!body.success) throw invalidRequest(body.error);
 
-			const change = changeContacts(db, {
+			const change = changeEmployee(db, {
 				id,
-				administratorId: res.locals.employee.id,
-				contacts: body.data,
+				author: res.locals.author,
+				change: body.data,
 			});
 			if (!change.ok) {
-				throw change.reason === "taken contact"
-					? takenError("Contact already taken", change.takenFields)
-					: accessChangeError(change.reason);
+				throw change.reason === "refused fields"
+					? new HttpError(409, "Contact already taken", change.fields)
+					: employeeNotFound();
 			}
 			res.json(toEmployeeResponse(change.employee));
 		},

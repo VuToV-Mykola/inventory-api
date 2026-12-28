@@ -3,8 +3,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { expect, vi } from "vitest";
 import { createApp } from "../../app.js";
-import { employees } from "../../features/employees/schema.js";
-import { startContactServices } from "./contact-services.js";
+import { type Employee, employees } from "../../features/employees/schema.js";
 import {
 	createTestDatabase,
 	password,
@@ -21,12 +20,7 @@ type Username = keyof typeof people;
 // Застосунок з адміністратором, який уже увійшов. name різний у кожному файлі тестів
 export async function startStockApp(name: string) {
 	const connection = await createTestDatabase(name);
-	const services = await startContactServices(connection.db);
-	const app = createApp({
-		db: connection.db,
-		logger: silentLogger,
-		...services.senders,
-	});
+	const app = createApp({ db: connection.db, logger: silentLogger });
 
 	async function signIn(login: string) {
 		const response = await request(app)
@@ -49,7 +43,6 @@ export async function startStockApp(name: string) {
 		return response.body;
 	}
 
-	// Контакти ще не підтверджено, тому доступу до складу немає
 	async function register(username: Username, role: string) {
 		await post("/employees", administratorCookie, {
 			...people[username],
@@ -61,16 +54,6 @@ export async function startStockApp(name: string) {
 		return signIn(username);
 	}
 
-	function confirmContacts(cookie: string) {
-		return services.confirmContacts(app, cookie);
-	}
-
-	async function registerConfirmed(username: Username, role: string) {
-		const cookie = await register(username, role);
-		await confirmContacts(cookie);
-		return cookie;
-	}
-
 	function setDeactivatedAt(id: number, deactivatedAt: Date | null) {
 		connection.db
 			.update(employees)
@@ -79,30 +62,43 @@ export async function startStockApp(name: string) {
 			.run();
 	}
 
+	// Змінює роль у базі, бо changeBeforeTransaction приймає лише синхронну зміну
+	function setRole(id: number, role: Employee["role"]) {
+		connection.db
+			.update(employees)
+			.set({ role })
+			.where(eq(employees.id, id))
+			.run();
+	}
+
 	// Між перевіркою сесії та транзакцією може виконатися інший запит.
 	// Паралельні запити потрапляють у цей момент не завжди, тому відтворюємо його підміною
-	function deactivateBeforeTransaction(id: number) {
+	function changeBeforeTransaction(change: () => void) {
 		const transaction = connection.db.transaction.bind(connection.db);
 		vi.spyOn(connection.db, "transaction").mockImplementationOnce((...args) => {
-			setDeactivatedAt(id, new Date());
+			change();
 			return transaction(...args);
 		});
+	}
+
+	function deactivateBeforeTransaction(id: number) {
+		changeBeforeTransaction(() => setDeactivatedAt(id, new Date()));
 	}
 
 	return {
 		db: connection.db,
 		app,
 		administratorCookie,
+		signIn,
 		post,
 		register,
-		confirmContacts,
-		registerConfirmed,
 		setDeactivatedAt,
+		setRole,
+		changeBeforeTransaction,
 		deactivateBeforeTransaction,
 		close: async () => {
 			vi.useRealTimers();
 			vi.restoreAllMocks();
-			await services.close();
 			connection.close();
 		},
 	};

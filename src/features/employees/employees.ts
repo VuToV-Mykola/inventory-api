@@ -1,5 +1,4 @@
-import Sqlite from "better-sqlite3";
-import { and, asc, count, eq, isNull, or } from "drizzle-orm";
+import { asc, count, eq, or } from "drizzle-orm";
 import type { Database } from "../../shared/db/database.js";
 import {
 	confirmedAtFields,
@@ -7,6 +6,7 @@ import {
 	deleteConfirmationCodes,
 } from "../auth/confirmation-codes.js";
 import { deletePasswordReset } from "../auth/password-resets.js";
+import { type Author, writeAsAuthor } from "../auth/role-check.js";
 import { contactTypes } from "../auth/schema.js";
 import {
 	endAllSessions,
@@ -14,7 +14,7 @@ import {
 	findSessionEmployee,
 } from "../auth/sessions.js";
 import {
-	type ContactChange,
+	type EmployeeChange,
 	type EmployeeInput,
 	employeeInputSchema,
 	normalizeLogin,
@@ -26,8 +26,7 @@ import { type Employee, employees } from "./schema.js";
 // Приймає і транзакцію, тому пароль хешують заздалегідь: вона синхронна
 function insertEmployee(
 	db: Pick<Database, "insert">,
-	employee: Omit<Registration, "password"> &
-		Pick<Employee, "passwordHash" | "confirmationExempt">,
+	employee: Omit<Registration, "password"> & Pick<Employee, "passwordHash">,
 ) {
 	return db
 		.insert(employees)
@@ -45,7 +44,6 @@ export async function createFirstAdministrator(
 		...fields,
 		passwordHash: await hashPassword(password),
 		role: "administrator",
-		confirmationExempt: true,
 	});
 }
 
@@ -74,48 +72,38 @@ export function isTaken(
 	);
 }
 
+// Помилки для відповіді: ключ це назва зайнятого поля.
+// Викликають у транзакції, яка блокує запис: до її кінця значення не займуть
+function takenFieldErrors(
+	db: Pick<Database, "select">,
+	fields: readonly UniqueField[],
+	values: Pick<Employee, UniqueField>,
+): Record<string, string> {
+	return Object.fromEntries(
+		fields
+			.filter((field) => isTaken(db, field, values[field]))
+			.map((field) => [field, takenMessage]),
+	);
+}
+
 export async function registerEmployee(
 	db: Database,
 	{
-		administratorId,
+		author,
 		registration: { password, ...fields },
-	}: { administratorId: number; registration: Registration },
+	}: { author: Author; registration: Registration },
 ) {
 	const passwordHash = await hashPassword(password);
 
-	try {
-		return db.transaction(
-			(tx) => {
-				// Хешування асинхронне: за цей час адміністратора могли деактивувати.
-				// Стоїть перед записом, щоб він не дізнався, які поля зайняті
-				if (!isActive(tx, administratorId)) {
-					return { ok: false, reason: "administrator is deactivated" } as const;
-				}
-
-				const employee = insertEmployee(tx, {
-					...fields,
-					passwordHash,
-					confirmationExempt: false,
-				});
-				return { ok: true, employee } as const;
-			},
-			// Блокує запис від початку, а не після читання адміністратора
-			{ behavior: "immediate" },
-		);
-	} catch (error) {
-		// Не перевіряємо заздалегідь: дві одночасні реєстрації розрізняє лише база
-		if (
-			!(error instanceof Sqlite.SqliteError) ||
-			error.code !== "SQLITE_CONSTRAINT_UNIQUE"
-		) {
-			throw error;
+	return writeAsAuthor(db, author, (tx) => {
+		const errors = takenFieldErrors(tx, uniqueFields, fields);
+		if (Object.keys(errors).length > 0) {
+			return { ok: false, reason: "refused fields", fields: errors } as const;
 		}
-		// SQLite називає лише перше зайняте поле, тому перевіряємо всі
-		const takenFields = uniqueFields.filter((field) =>
-			isTaken(db, field, fields[field]),
-		);
-		return { ok: false, reason: "taken fields", takenFields } as const;
-	}
+
+		const employee = insertEmployee(tx, { ...fields, passwordHash });
+		return { ok: true, employee } as const;
+	});
 }
 
 export function listEmployees(
@@ -134,130 +122,99 @@ export function listEmployees(
 	};
 }
 
-interface AccessChange {
+// Дія адміністратора з одним працівником
+interface EmployeeAction {
 	id: number;
-	administratorId: number;
-}
-
-// Приймає і транзакцію: інші домени теж перевіряють автора зміни разом із самою зміною
-export function isActive(db: Pick<Database, "select">, id: number) {
-	return (
-		db
-			.select({ id: employees.id })
-			.from(employees)
-			.where(and(eq(employees.id, id), isNull(employees.deactivatedAt)))
-			.get() !== undefined
-	);
+	author: Author;
 }
 
 export function deactivateEmployee(
 	db: Database,
-	{ id, administratorId }: AccessChange,
+	{ id, author }: EmployeeAction,
 ) {
-	return db.transaction(
-		(tx) => {
-			// Інакше двоє адміністраторів могли б одночасно деактивувати одне одного
-			if (!isActive(tx, administratorId)) {
-				return { ok: false, reason: "administrator is deactivated" } as const;
-			}
+	return writeAsAuthor(db, author, (tx, administrator) => {
+		if (id === administrator.id) {
+			return { ok: false, reason: "own record" } as const;
+		}
 
-			const employee = tx
-				.select()
-				.from(employees)
-				.where(eq(employees.id, id))
-				.get();
-			if (!employee) return { ok: false, reason: "unknown employee" } as const;
-			// Повторна деактивація не змінює часу першої
-			if (employee.deactivatedAt) return { ok: true, employee } as const;
+		const employee = tx
+			.select()
+			.from(employees)
+			.where(eq(employees.id, id))
+			.get();
+		if (!employee) return { ok: false, reason: "unknown employee" } as const;
+		// Повторна деактивація не змінює часу першої
+		if (employee.deactivatedAt) return { ok: true, employee } as const;
 
-			endAllSessions(tx, id);
-			deleteConfirmationCodes(tx, id);
-			deletePasswordReset(tx, id);
-			const deactivated = tx
-				.update(employees)
-				.set({ deactivatedAt: new Date() })
-				.where(eq(employees.id, id))
-				.returning()
-				.get();
-			return { ok: true, employee: deactivated } as const;
-		},
-		// Блокує запис від початку, а не після читання адміністратора
-		{ behavior: "immediate" },
-	);
+		endAllSessions(tx, id);
+		deleteConfirmationCodes(tx, id);
+		deletePasswordReset(tx, id);
+		const deactivated = tx
+			.update(employees)
+			.set({ deactivatedAt: new Date() })
+			.where(eq(employees.id, id))
+			.returning()
+			.get();
+		return { ok: true, employee: deactivated } as const;
+	});
 }
 
-export function activateEmployee(
-	db: Database,
-	{ id, administratorId }: AccessChange,
-) {
-	return db.transaction(
-		(tx) => {
-			// Інакше щойно деактивований адміністратор міг би повернути собі доступ
-			if (!isActive(tx, administratorId)) {
-				return { ok: false, reason: "administrator is deactivated" } as const;
-			}
-
-			const employee = tx
-				.update(employees)
-				.set({ deactivatedAt: null })
-				.where(eq(employees.id, id))
-				.returning()
-				.get();
-			if (!employee) return { ok: false, reason: "unknown employee" } as const;
-			return { ok: true, employee } as const;
-		},
-		{ behavior: "immediate" },
-	);
+export function activateEmployee(db: Database, { id, author }: EmployeeAction) {
+	return writeAsAuthor(db, author, (tx) => {
+		const employee = tx
+			.update(employees)
+			.set({ deactivatedAt: null })
+			.where(eq(employees.id, id))
+			.returning()
+			.get();
+		if (!employee) return { ok: false, reason: "unknown employee" } as const;
+		return { ok: true, employee } as const;
+	});
 }
 
-export function changeContacts(
+// Обслуговує і виправлення даних, і окреме виправлення контактів
+export function changeEmployee(
 	db: Database,
-	{ id, administratorId, contacts }: AccessChange & { contacts: ContactChange },
+	{ id, author, change }: EmployeeAction & { change: EmployeeChange },
 ) {
-	return db.transaction(
-		(tx) => {
-			// Стоїть першою: деактивований адміністратор не має дізнатися, які контакти зайняті
-			if (!isActive(tx, administratorId)) {
-				return { ok: false, reason: "administrator is deactivated" } as const;
-			}
+	return writeAsAuthor(db, author, (tx, administrator) => {
+		const employee = tx
+			.select()
+			.from(employees)
+			.where(eq(employees.id, id))
+			.get();
+		if (!employee) return { ok: false, reason: "unknown employee" } as const;
 
-			const employee = tx
-				.select()
-				.from(employees)
-				.where(eq(employees.id, id))
-				.get();
-			if (!employee) return { ok: false, reason: "unknown employee" } as const;
+		// Ненадіслане поле тут має поточне значення, тому не вважається зміненим
+		const next = { ...employee, ...change };
+		const isChanged = (field: keyof EmployeeChange) =>
+			next[field] !== employee[field];
 
-			const changes = contactTypes.flatMap((contact) => {
-				const value = contacts[contact];
-				return value === undefined || value === employee[contact]
-					? []
-					: [{ contact, value }];
-			});
-			// Запис уже заблоковано, тому між перевіркою і зміною контакт не займуть
-			const takenFields = changes
-				.filter(({ contact, value }) => isTaken(tx, contact, value))
-				.map(({ contact }) => contact);
-			if (takenFields.length > 0) {
-				return { ok: false, reason: "taken contact", takenFields } as const;
-			}
+		const fields = takenFieldErrors(tx, uniqueFields.filter(isChanged), next);
+		// Автор кожної зміни лишається активним адміністратором, тому в крамниці
+		// завжди є хоча б один. Власна незмінена роль не є зміною
+		if (id === administrator.id && isChanged("role")) {
+			fields.role = "You cannot change your own role";
+		}
+		if (Object.keys(fields).length > 0) {
+			return { ok: false, reason: "refused fields", fields } as const;
+		}
 
-			let corrected = employee;
-			for (const { contact, value } of changes) {
-				corrected = tx
-					.update(employees)
-					.set({ [contact]: value, [confirmedAtFields[contact]]: null })
-					.where(eq(employees.id, id))
-					.returning()
-					.get();
-				deleteConfirmationCode(tx, id, contact);
-				if (contact === "email") deletePasswordReset(tx, id);
-			}
-			return { ok: true, employee: corrected } as const;
-		},
-		// Блокує запис від початку, а не після читання адміністратора
-		{ behavior: "immediate" },
-	);
+		// Надіслані поля пишемо одним записом. Рівне значення контакту нічого не скидає
+		const values: Partial<Employee> = { ...change };
+		for (const contact of contactTypes.filter(isChanged)) {
+			values[confirmedAtFields[contact]] = null;
+			deleteConfirmationCode(tx, id, contact);
+			if (contact === "email") deletePasswordReset(tx, id);
+		}
+		const corrected = tx
+			.update(employees)
+			.set(values)
+			.where(eq(employees.id, id))
+			.returning()
+			.get();
+		return { ok: true, employee: corrected } as const;
+	});
 }
 
 interface PasswordChange {
