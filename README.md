@@ -346,4 +346,6 @@ drizzle/        generated migrations
 
 Each domain keeps its routes, tables and tests in its own folder. Re-export its tables from `src/shared/db/schema.ts` so that `drizzle-kit` can see them.
 
+When you add an operation, describe it in `docs/openapi.yaml`. A test fails when the document and the application do not have the same operations.
+
 Tests use SQLite files in `data/test/`. The folder is cleared before each run, so you can inspect a database after a failure.

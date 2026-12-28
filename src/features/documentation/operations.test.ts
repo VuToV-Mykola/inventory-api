@@ -24,20 +24,27 @@ function operationsOf(router: Pick<IRouter, "stack">): string[] {
 	return router.stack.flatMap(({ route, handle }) => {
 		if (route) {
 			const path = route.path.replaceAll(/:(\w+)/g, "{$1}");
-			return route.stack.map(({ method }) => `${method.toUpperCase()} ${path}`);
+			// Маршрут має запис для кожного обробника, тому методи повторюються
+			const methods = new Set(route.stack.map(({ method }) => method));
+			return [...methods].map((method) => `${method.toUpperCase()} ${path}`);
 		}
 		return "stack" in handle ? operationsOf(handle as IRouter) : [];
 	});
 }
 
-test("the document describes only operations that the application has", () => {
-	const app = createApp({ db: connection.db, logger: silentLogger });
-	const operations = operationsOf(app.router);
+// Адреси самої документації: єдині операції, яких немає в описі
+const documentationOperations = [
+	"GET /openapi.json",
+	"GET /docs/index.html",
+	"GET /docs/",
+];
 
-	const invented = [...describedOperations.keys()].filter(
-		(operation) => !operations.includes(operation),
+test("the document and the application have the same operations", () => {
+	const app = createApp({ db: connection.db, logger: silentLogger });
+
+	const operations = operationsOf(app.router).filter(
+		(operation) => !documentationOperations.includes(operation),
 	);
 
-	expect(describedOperations.size).toBeGreaterThan(0);
-	expect(invented).toEqual([]);
+	expect([...describedOperations.keys()].sort()).toEqual(operations.sort());
 });
