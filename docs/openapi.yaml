@@ -1,0 +1,392 @@
+openapi: 3.1.0
+info:
+  title: Inventory API
+  version: 0.1.0
+  description: |
+    Inventory management for a small shop.
+
+    Requests sent from this page are real: they change real data with the permissions of the signed-in employee.
+
+    Every operation needs a session unless its description says otherwise. If the session ended while this page was open, sign in again with `POST /auth/login`.
+
+    All errors have the same format, an `error` object with a `message`. When particular fields of the request were refused, `error.fields` names each of them with the reason. The only exception is the 503 response of `GET /health`.
+servers:
+  - url: /
+    description: The server that serves this description
+security:
+  - session: []
+tags:
+  - name: Health
+    description: The state of the server
+  - name: Session
+    description: Sign-in, sign-out, the current employee and their password
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: checkHealth
+      summary: Check that the server works
+      description: Needs no session.
+      security: []
+      responses:
+        "200":
+          description: The server and the database work.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                additionalProperties: false
+        "503":
+          description: The database is unavailable. This body differs from the common error format.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: error
+                additionalProperties: false
+
+  /auth/login:
+    post:
+      tags: [Session]
+      operationId: signIn
+      summary: Sign in
+      description: |
+        Needs no session. Starts a session and returns its cookie, which the browser then sends by itself.
+
+        Failed sign-ins are limited per 15 minutes: 10 for one login from one IP address, and 100 from one IP address for all logins together. IPv6 addresses of one /56 network count as one address. Only 401 responses count.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login:
+                  type: string
+                  minLength: 1
+                  description: |
+                    A username, an email address or a phone number. Letter case and spaces at the ends do not matter, and neither do spaces, hyphens and parentheses in a phone number.
+                  examples: [olena-koval]
+                password:
+                  type: string
+                  format: password
+                  minLength: 1
+      responses:
+        "200":
+          description: The employee is signed in.
+          headers:
+            Set-Cookie:
+              description: |
+                The `session` cookie. It is `HttpOnly`, `SameSite=Lax` and expires with the session. It is also `Secure`, unless the server is configured for local development over HTTP.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: |
+            The login is unknown, the password is wrong or the employee is deactivated. The response does not show which of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid login or password
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many failed sign-ins. The correct password is refused too.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many failed sign-in attempts, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/me:
+    get:
+      tags: [Session]
+      operationId: getCurrentEmployee
+      summary: Get the current employee
+      description: Open to every role.
+      responses:
+        "200":
+          description: The employee whose session sent the request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/logout:
+    post:
+      tags: [Session]
+      operationId: signOut
+      summary: Sign out
+      description: Open to every role. Ends only the session that sent the request.
+      responses:
+        "204":
+          description: The session ended. The response has no body.
+          headers:
+            Set-Cookie:
+              description: Deletes the `session` cookie.
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/password:
+    post:
+      tags: [Session]
+      operationId: changePassword
+      summary: Change your own password
+      description: |
+        Open to every role. Ends all other sessions of the employee and keeps the one that sent the request.
+
+        After 10 wrong current passwords of one employee in 15 minutes, every valid request responds 429. This limit is separate from the sign-in limits.
+
+        If the session ends while the request is in progress, the response is 401 and the password does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  minLength: 1
+                newPassword:
+                  $ref: "#/components/schemas/NewPassword"
+              description: The new password must differ from the current one.
+      responses:
+        "204":
+          description: The password is changed. The response has no body.
+        "400":
+          description: |
+            The body is not valid JSON, a field is invalid, the current password is wrong or the new one is the same. `error.fields` names the refused fields, unless the body is not valid JSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Invalid request
+                  fields:
+                    currentPassword: Incorrect password
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many wrong current passwords. The correct password is refused too.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  message: Too many failed password change attempts, try again later
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: |
+        **Enter nothing here.** The browser sends the session cookie by itself after a successful `POST /auth/login`, and it does not let this page set the cookie.
+
+        A session starts with `POST /auth/login` and lasts seven days. Its use does not extend it. Sign-out, deactivation of the employee, a password reset, or a password change made in another session ends it earlier.
+
+  headers:
+    RetryAfter:
+      description: The number of seconds to wait before the next attempt.
+      required: true
+      schema:
+        type: integer
+        examples: [900]
+    RateLimit:
+      description: |
+        For each limit, its name, the number of attempts left (`r`) and the number of seconds until the limit resets (`t`).
+      required: true
+      schema:
+        type: string
+        examples: ['"10-in-15min"; r=0; t=900']
+    RateLimitPolicy:
+      description: |
+        For each limit, its name, the number of allowed attempts (`q`), the length of its period in seconds (`w`) and a key that identifies whom it counts (`pk`).
+      required: true
+      schema:
+        type: string
+
+  responses:
+    InvalidRequest:
+      description: |
+        The body is not valid JSON, or a field is missing or invalid. `error.fields` names the refused fields, unless the body is not valid JSON. A body with a content type other than JSON is not read, so its fields count as missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Invalid request
+              fields:
+                password: Required
+    Unauthorized:
+      description: There is no session, or it has ended. Sign in again with `POST /auth/login`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Unauthorized
+    PayloadTooLarge:
+      description: The body is larger than 100 KB.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Payload Too Large
+    UnsupportedMediaType:
+      description: The charset or the content encoding of the body is not supported.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Unsupported Media Type
+    InternalServerError:
+      description: An unexpected error. The reason is only in the log of the server.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              message: Internal server error
+
+  schemas:
+    Error:
+      description: The common format of errors.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message]
+          properties:
+            message:
+              type: string
+            fields:
+              description: The refused fields of the request, each with the reason.
+              type: object
+              additionalProperties:
+                type: string
+          additionalProperties: false
+      additionalProperties: false
+    Role:
+      type: string
+      enum: [administrator, manager, worker]
+    Employee:
+      type: object
+      required:
+        - id
+        - firstName
+        - lastName
+        - username
+        - email
+        - phone
+        - role
+        - emailConfirmed
+        - phoneConfirmed
+        - active
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        firstName:
+          type: string
+          examples: [Olena]
+        lastName:
+          type: string
+          examples: [Koval]
+        username:
+          type: string
+          examples: [olena-koval]
+        email:
+          type: string
+          examples: [olena@example.com]
+        phone:
+          description: An international number without separators.
+          type: string
+          examples: ["+380671234567"]
+        role:
+          $ref: "#/components/schemas/Role"
+        emailConfirmed:
+          description: Whether the employee has confirmed the email address.
+          type: boolean
+        phoneConfirmed:
+          description: Whether the employee has confirmed the phone number.
+          type: boolean
+        active:
+          description: "`false` for a deactivated employee, who cannot sign in."
+          type: boolean
+      additionalProperties: false
+    NewPassword:
+      type: string
+      format: password
+      minLength: 12
+      maxLength: 128
